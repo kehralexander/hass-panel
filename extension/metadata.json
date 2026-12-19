@@ -1,0 +1,8 @@
+{
+  "uuid": "hass-panel@alexanderkehr.local",
+  "name": "Home Assistant Panel",
+  "description": "Home Assistant progress bars and toggles in the top bar. Click for the primary action, hover for details and controls.",
+  "shell-version": ["51"],
+  "settings-schema": "org.gnome.shell.extensions.hass-panel",
+  "version": 1
+}

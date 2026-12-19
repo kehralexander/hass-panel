@@ -1,0 +1,6 @@
+{
+  "uuid": "driver@hass-panel.test",
+  "name": "hass-panel test driver",
+  "description": "Integration test driver, never install on a real session.",
+  "shell-version": ["51"]
+}

@@ -1,0 +1,14 @@
+{
+  "name": "hass-panel",
+  "private": true,
+  "type": "module",
+  "description": "Home Assistant progress bars and toggles for the GNOME Shell top bar",
+  "scripts": {
+    "lint": "eslint .",
+    "test": "node --test 'tests/unit/*.test.mjs'"
+  },
+  "devDependencies": {
+    "eslint": "^9.0.0",
+    "globals": "^16.0.0"
+  }
+}

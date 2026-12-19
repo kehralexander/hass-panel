@@ -1,0 +1,7 @@
+node_modules/
+.npm/
+dist/
+tests/headless/out/
+extension/schemas/gschemas.compiled
+__pycache__/
+*.pyc

@@ -1,0 +1,73 @@
+/* ---------- panel ---------- */
+.hass-indicator .hass-box {
+  spacing: 5px;
+}
+
+.hass-indicator .hass-icon {
+  icon-size: 16px;
+  padding: 0;
+}
+
+.hass-indicator .hass-label,
+.hass-indicator .hass-value {
+  font-feature-settings: "tnum";
+  font-size: 0.9em;
+}
+
+.hass-indicator .hass-warning {
+  color: #f6d32d;
+}
+
+/* ---------- bars ---------- */
+.hass-bar-track {
+  height: 6px;
+  border-radius: 3px;
+  background-color: rgba(127, 127, 127, 0.4);
+}
+
+.hass-bar-fill {
+  border-radius: 3px;
+  background-color: -st-accent-color;
+}
+
+.hass-bar-fill.hass-level-low  { background-color: #e01b24; }
+.hass-bar-fill.hass-level-mid  { background-color: #f6d32d; }
+.hass-bar-fill.hass-level-high { background-color: #33d17a; }
+.hass-bar-fill.hass-level-done { background-color: #33d17a; }
+
+.hass-bar-large {
+  height: 8px;
+  border-radius: 4px;
+  min-width: 160px;
+}
+
+.hass-bar-large .hass-bar-fill {
+  border-radius: 4px;
+}
+
+/* ---------- popup ---------- */
+.hass-popup .popup-menu-content {
+  min-width: 17em;
+}
+
+.hass-popup-title .hass-info-key {
+  font-weight: bold;
+}
+
+.hass-info-row {
+  spacing: 12px;
+}
+
+.hass-info-value {
+  font-feature-settings: "tnum";
+  max-width: 20em;
+}
+
+.popup-inactive-menu-item.hass-info-row .hass-info-key {
+  color: inherit;
+}
+
+.hass-slider-row {
+  spacing: 8px;
+  padding-left: 2.2em;
+}
