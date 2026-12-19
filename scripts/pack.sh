@@ -13,22 +13,23 @@ if [ -n "${VERSION:-}" ]; then
     jq --arg v "$VERSION" '. + {"version-name": $v}' "$ROOT/extension/metadata.json" > "$STAGE/metadata.json"
 fi
 
-# Build the zip outside the checkout, then copy it in (some CI build volumes
-# lose files written in place).
-ZIPTMP=$(mktemp -d)
-trap 'rm -rf "$STAGE" "$ZIPTMP"' EXIT
-(cd "$STAGE" && zip -r -X "$ZIPTMP/out.zip" . >"$ZIPTMP/zip.log" 2>&1) || { cat "$ZIPTMP/zip.log"; exit 1; }
-if [ ! -s "$ZIPTMP/out.zip" ]; then
-    echo "zip produced no output:" >&2
-    tail -5 "$ZIPTMP/zip.log" >&2
-    ls -la "$ZIPTMP" >&2
-    exit 1
-fi
-
+# Write the zip with Python's zipfile: Info-ZIP's temp-file+rename silently
+# produced nothing on the CI runner's storage.
 mkdir -p "$ROOT/dist"
 OUT="$ROOT/dist/$UUID.shell-extension.zip"
 rm -f "$OUT"
-cp "$ZIPTMP/out.zip" "$OUT"
-sync
-unzip -tq "$OUT" >/dev/null
-echo "$OUT ($(wc -c < "$OUT") bytes)"
+python3 - "$STAGE" "$OUT" <<'PY'
+import os, sys, zipfile
+stage, out = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+    for root, dirs, files in os.walk(stage):
+        dirs.sort()
+        for name in sorted(files):
+            path = os.path.join(root, name)
+            z.write(path, os.path.relpath(path, stage))
+with zipfile.ZipFile(out) as z:
+    bad = z.testzip()
+    if bad:
+        sys.exit(f'corrupt entry {bad}')
+    print(f'{out}: {len(z.namelist())} files, {os.path.getsize(out)} bytes')
+PY
