@@ -5,7 +5,7 @@
 #   release – on tags vX.Y.Z: upload zip to the generic package registry + GitLab release
 
 default:
-  tags: [kubernetes]
+  tags: [high-performance]
   interruptible: true
 
 stages: [check, test, package, release]
