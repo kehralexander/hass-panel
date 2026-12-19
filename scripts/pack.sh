@@ -17,7 +17,13 @@ fi
 # lose files written in place).
 ZIPTMP=$(mktemp -d)
 trap 'rm -rf "$STAGE" "$ZIPTMP"' EXIT
-(cd "$STAGE" && zip -qr -X "$ZIPTMP/out.zip" .)
+(cd "$STAGE" && zip -r -X "$ZIPTMP/out.zip" . >"$ZIPTMP/zip.log" 2>&1) || { cat "$ZIPTMP/zip.log"; exit 1; }
+if [ ! -s "$ZIPTMP/out.zip" ]; then
+    echo "zip produced no output:" >&2
+    tail -5 "$ZIPTMP/zip.log" >&2
+    ls -la "$ZIPTMP" >&2
+    exit 1
+fi
 
 mkdir -p "$ROOT/dist"
 OUT="$ROOT/dist/$UUID.shell-extension.zip"
