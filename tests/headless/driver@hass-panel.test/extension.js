@@ -9,6 +9,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 const UUID = 'hass-panel@alexanderkehr.local';
 const OUT = GLib.getenv('HASS_TEST_OUT') ?? '/tmp';
+const SHOTS = GLib.getenv('HASS_TEST_SHOTS') ?? OUT;
 const lines = [];
 const log = s => {
     lines.push(s);
@@ -26,7 +27,7 @@ const sleep = ms => new Promise(r => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms,
 }));
 
 async function shot(name, x = 600, y = 0, w = 1000, h = 520) {
-    const stream = Gio.File.new_for_path(`${OUT}/${name}.png`).replace(null, false, 0, null);
+    const stream = Gio.File.new_for_path(`${SHOTS}/${name}.png`).replace(null, false, 0, null);
     await new Shell.Screenshot().screenshot_area(x, y, w, h, stream);
     stream.close(null);
 }

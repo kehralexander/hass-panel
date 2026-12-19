@@ -22,7 +22,8 @@ rm -f "$OUT"/*.png "$OUT"/*.log
 
 export XDG_CONFIG_HOME=$WORK/config XDG_DATA_HOME=$WORK/data XDG_CACHE_HOME=$WORK/cache XDG_STATE_HOME=$WORK/state
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR_OVERRIDE:-$WORK/runtime}
-export GSETTINGS_BACKEND=keyfile HASS_TEST_OUT=$OUT MOCK_HA_PORT=${MOCK_HA_PORT:-18123}
+mkdir -p "$WORK/shots"
+export GSETTINGS_BACKEND=keyfile HASS_TEST_OUT=$OUT HASS_TEST_SHOTS=$WORK/shots MOCK_HA_PORT=${MOCK_HA_PORT:-18123}
 unset WAYLAND_DISPLAY DISPLAY
 
 EXTDIR=$XDG_DATA_HOME/gnome-shell/extensions
@@ -49,6 +50,8 @@ SHELL_RC=$?
 set -e
 
 echo "gnome-shell exited with $SHELL_RC"
+cp "$WORK"/shots/*.png "$OUT"/ 2>/dev/null || true
+ls -la "$OUT"
 cat "$OUT/driver.log" 2>/dev/null || echo "(no driver log)"
 grep -E "JS ERROR|JS WARNING" "$OUT/shell.log" | grep -v "driver@" || true
 

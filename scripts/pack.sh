@@ -13,8 +13,16 @@ if [ -n "${VERSION:-}" ]; then
     jq --arg v "$VERSION" '. + {"version-name": $v}' "$ROOT/extension/metadata.json" > "$STAGE/metadata.json"
 fi
 
+# Build the zip outside the checkout, then copy it in (some CI build volumes
+# lose files written in place).
+ZIPTMP=$(mktemp -d)
+trap 'rm -rf "$STAGE" "$ZIPTMP"' EXIT
+(cd "$STAGE" && zip -qr -X "$ZIPTMP/out.zip" .)
+
 mkdir -p "$ROOT/dist"
 OUT="$ROOT/dist/$UUID.shell-extension.zip"
 rm -f "$OUT"
-(cd "$STAGE" && zip -qr -X "$OUT" .)
-echo "$OUT"
+cp "$ZIPTMP/out.zip" "$OUT"
+sync
+unzip -tq "$OUT" >/dev/null
+echo "$OUT ($(wc -c < "$OUT") bytes)"
