@@ -44,5 +44,68 @@
       <default>250</default>
       <summary>Delay before the hover popup opens (ms)</summary>
     </key>
+    <key name="room-switcher-position" type="s">
+      <choices>
+        <choice value="start"/>
+        <choice value="end"/>
+      </choices>
+      <default>'end'</default>
+      <summary>Room switcher before (start) or after (end) the items</summary>
+    </key>
+    <key name="room-show-name" type="b">
+      <default>true</default>
+      <summary>Show the selected room's name next to the room switcher icon</summary>
+    </key>
+    <key name="item-padding" type="i">
+      <range min="0" max="24"/>
+      <default>12</default>
+      <summary>Horizontal padding on each side of every item (logical px, 12 = GNOME default)</summary>
+    </key>
+    <key name="alternate-shade" type="s">
+      <choices>
+        <choice value="none"/>
+        <choice value="lighter"/>
+        <choice value="darker"/>
+      </choices>
+      <default>'none'</default>
+      <summary>Tint every second visible item's background to tell items apart</summary>
+    </key>
+    <key name="alternate-strength" type="i">
+      <range min="1" max="50"/>
+      <default>8</default>
+      <summary>Opacity of the alternating tint (percent)</summary>
+    </key>
+    <key name="group-pill" type="b">
+      <default>false</default>
+      <summary>Draw one pill-shaped background around all of the extension's items</summary>
+    </key>
+    <key name="pill-color" type="s">
+      <default>'rgba(255,255,255,0.1)'</default>
+      <summary>Pill background color (CSS color)</summary>
+    </key>
+    <key name="pill-border-color" type="s">
+      <default>'rgba(255,255,255,0.25)'</default>
+      <summary>Pill outline color (CSS color)</summary>
+    </key>
+    <key name="pill-border-width" type="i">
+      <range min="0" max="4"/>
+      <default>0</default>
+      <summary>Pill outline width (logical px, 0 = none)</summary>
+    </key>
+    <key name="pill-radius" type="i">
+      <range min="0" max="99"/>
+      <default>99</default>
+      <summary>Pill corner radius (logical px, 99 = fully round ends)</summary>
+    </key>
+    <key name="pill-padding" type="i">
+      <range min="0" max="24"/>
+      <default>4</default>
+      <summary>Horizontal space between the pill's edge and the first/last item (logical px)</summary>
+    </key>
+    <key name="pill-inset" type="i">
+      <range min="0" max="10"/>
+      <default>3</default>
+      <summary>Vertical gap between the pill and the panel's top/bottom edge (logical px)</summary>
+    </key>
   </schema>
 </schemalist>

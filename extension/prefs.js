@@ -1,4 +1,5 @@
 import Adw from 'gi://Adw';
+import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
@@ -237,6 +238,7 @@ export default class HassPanelPreferences extends ExtensionPreferences {
         const invalidateEntities = () => (entitiesCache = null);
 
         window.add(this._itemsPage(settings, entities));
+        window.add(this._appearancePage(settings));
         window.add(this._connectionPage(settings, invalidateEntities));
     }
 
@@ -421,7 +423,101 @@ export default class HassPanelPreferences extends ExtensionPreferences {
         return exp;
     }
 
-    // -------------------------------------------------------------- connection & layout
+    // -------------------------------------------------------------- appearance
+
+    _appearancePage(settings) {
+        const page = new Adw.PreferencesPage({title: 'Appearance', icon_name: 'applications-graphics-symbolic'});
+
+        const spin = (group, key, title, subtitle, lower, upper, step) => {
+            const row = new Adw.SpinRow({
+                title,
+                subtitle,
+                adjustment: new Gtk.Adjustment({lower, upper, step_increment: step, page_increment: step * 5}),
+            });
+            settings.bind(key, row, 'value', Gio.SettingsBindFlags.DEFAULT);
+            group.add(row);
+            return row;
+        };
+        const combo = (group, key, title, choices) => {
+            const row = comboRow(title, choices, settings.get_string(key), v => settings.set_string(key, v));
+            group.add(row);
+            return row;
+        };
+        const toggle = (group, key, title, subtitle) => {
+            const row = new Adw.SwitchRow({title, subtitle: subtitle ?? ''});
+            settings.bind(key, row, 'active', Gio.SettingsBindFlags.DEFAULT);
+            group.add(row);
+            return row;
+        };
+        const color = (group, key, title) => {
+            const row = new Adw.ActionRow({title});
+            const button = new Gtk.ColorDialogButton({
+                dialog: new Gtk.ColorDialog({with_alpha: true}),
+                valign: Gtk.Align.CENTER,
+            });
+            const rgba = new Gdk.RGBA();
+            if (rgba.parse(settings.get_string(key)))
+                button.rgba = rgba;
+            button.connect('notify::rgba', () => settings.set_string(key, button.rgba.to_string()));
+            row.add_suffix(button);
+            row.activatable_widget = button;
+            group.add(row);
+            return row;
+        };
+
+        // layout
+        const layout = new Adw.PreferencesGroup({title: 'Layout'});
+        page.add(layout);
+        combo(layout, 'panel-box', 'Panel area', {left: 'Left', center: 'Center', right: 'Right'});
+        spin(layout, 'panel-index', 'Position in panel area', '0 = leftmost', 0, 50, 1);
+        spin(layout, 'item-padding', 'Space around items', 'Padding on each side of every item in px (GNOME default: 12)', 0, 24, 1);
+        spin(layout, 'bar-width', 'Bar width', 'Logical pixels', 16, 200, 2);
+        spin(layout, 'hover-delay', 'Hover delay', 'Milliseconds before the popup opens', 0, 2000, 50);
+
+        // room switcher
+        const rooms = new Adw.PreferencesGroup({
+            title: 'Room switcher',
+            description: 'Appears once any item has a room.',
+        });
+        page.add(rooms);
+        combo(rooms, 'room-switcher-position', 'Position', {start: 'Before the items', end: 'After the items'});
+        toggle(rooms, 'room-show-name', 'Show room name', 'Off: icon only (the name is still in the popup)');
+
+        // alternating backgrounds
+        const alt = new Adw.PreferencesGroup({
+            title: 'Alternating backgrounds',
+            description: 'Tints every second visible item, so items stay distinguishable with little space between them.',
+        });
+        page.add(alt);
+        combo(alt, 'alternate-shade', 'Tint', {none: 'None', lighter: 'Lighter', darker: 'Darker'});
+        const strength = spin(alt, 'alternate-strength', 'Strength', 'Opacity of the tint in percent', 1, 50, 1);
+        const syncAlt = () => (strength.sensitive = settings.get_string('alternate-shade') !== 'none');
+        settings.connect('changed::alternate-shade', syncAlt);
+        syncAlt();
+
+        // pill
+        const pill = new Adw.PreferencesGroup({
+            title: 'Group pill',
+            description: 'One background around all of this extension\'s items, so they read as a group.',
+        });
+        page.add(pill);
+        toggle(pill, 'group-pill', 'Draw a pill around the items');
+        const pillRows = [
+            color(pill, 'pill-color', 'Background'),
+            spin(pill, 'pill-radius', 'Corner radius', 'px (99 = fully round ends)', 0, 99, 1),
+            spin(pill, 'pill-padding', 'Inner padding', 'Space between the pill\'s ends and the first/last item, px', 0, 24, 1),
+            spin(pill, 'pill-inset', 'Vertical inset', 'Gap to the top and bottom edge of the panel, px', 0, 10, 1),
+            spin(pill, 'pill-border-width', 'Outline width', 'px (0 = no outline)', 0, 4, 1),
+            color(pill, 'pill-border-color', 'Outline color'),
+        ];
+        const syncPill = () => pillRows.forEach(r => (r.sensitive = settings.get_boolean('group-pill')));
+        settings.connect('changed::group-pill', syncPill);
+        syncPill();
+
+        return page;
+    }
+
+    // -------------------------------------------------------------- connection
 
     _connectionPage(settings, invalidateEntities) {
         const page = new Adw.PreferencesPage({title: 'Connection', icon_name: 'network-server-symbolic'});
@@ -463,25 +559,6 @@ export default class HassPanelPreferences extends ExtensionPreferences {
         });
         test.add_suffix(testBtn);
         conn.add(test);
-
-        const layout = new Adw.PreferencesGroup({title: 'Layout'});
-        page.add(layout);
-
-        const boxes = {left: 'Left', center: 'Center', right: 'Right'};
-        layout.add(comboRow('Panel area', boxes, settings.get_string('panel-box'), v => settings.set_string('panel-box', v)));
-
-        const spin = (key, title, subtitle, lower, upper, step) => {
-            const row = new Adw.SpinRow({
-                title,
-                subtitle,
-                adjustment: new Gtk.Adjustment({lower, upper, step_increment: step, page_increment: step * 5}),
-            });
-            settings.bind(key, row, 'value', Gio.SettingsBindFlags.DEFAULT);
-            layout.add(row);
-        };
-        spin('panel-index', 'Position in panel area', '0 = leftmost', 0, 50, 1);
-        spin('bar-width', 'Bar width', 'Logical pixels', 16, 200, 2);
-        spin('hover-delay', 'Hover delay', 'Milliseconds before the popup opens', 0, 2000, 50);
 
         return page;
     }

@@ -8,7 +8,7 @@
   hp rm ID ...                   remove
   hp mv ID POS                   move to 0-based position
   hp room [NAME|all]             list rooms / select the shown room
-  hp conf [k=v ...]              panel-box/panel-index/bar-width/hover-delay/ha-url/allow-insecure-tls/current-room
+  hp conf [k=v ...]              layout/appearance/connection settings (hp conf lists them)
   hp dump | hp load FILE|-       raw JSON backup/restore
 """
 import json, os, subprocess, sys
@@ -36,7 +36,9 @@ ALIASES = {'rem': 'remainingEntity', 'status': 'statusEntity', 'hide': 'hideStat
            'color': 'colorMode', 'click': 'clickAction', 'url': 'clickUrl', 'e': 'entity', 'es': 'entities',
            'cam': 'camera', 'style': 'barStyle'}
 CONF = {'panel-box': 's', 'panel-index': 'i', 'bar-width': 'i', 'hover-delay': 'i', 'ha-url': 's',
-        'allow-insecure-tls': 'b', 'current-room': 's'}
+        'allow-insecure-tls': 'b', 'current-room': 's', 'room-switcher-position': 's', 'room-show-name': 'b',
+        'item-padding': 'i', 'alternate-shade': 's', 'alternate-strength': 'i', 'group-pill': 'b', 'pill-color': 's',
+        'pill-border-color': 's', 'pill-border-width': 'i', 'pill-radius': 'i', 'pill-padding': 'i', 'pill-inset': 'i'}
 
 
 def die(msg):

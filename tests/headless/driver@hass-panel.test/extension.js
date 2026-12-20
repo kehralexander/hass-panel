@@ -223,5 +223,40 @@ export default class Driver extends Extension {
         settings.set_string('ha-token', 'good');
         await sleep(2000);
         check('good token removes status indicator', statusIndicators().length === 0);
+
+        // grouping: all items and the room switcher share one box, room switcher last by default
+        const group = () => roomIndicator().container.get_parent();
+        const kids = () => group().get_children();
+        check('items and room switcher share one group', hassIndicators().every(i => i.container.get_parent() === group()));
+        check('room switcher after the items', kids().at(-1) === roomIndicator().container);
+
+        // appearance options: pill, alternating tint, tight spacing, icon-only room switcher at the start
+        settings.set_boolean('group-pill', true);
+        settings.set_string('alternate-shade', 'lighter');
+        settings.set_int('alternate-strength', 15);
+        settings.set_int('item-padding', 4);
+        settings.set_boolean('room-show-name', false);
+        settings.set_string('room-switcher-position', 'start');
+        await sleep(800);
+        check('room switcher first', kids()[0] === roomIndicator().container);
+        check('room name hidden', !roomIndicator()._label.visible);
+        check('pill styled', (group().style ?? '').includes('border-radius: 99px'), group().style);
+        const shown = kids().filter(c => c.visible);
+        check('every second item tinted', shown.every((c, i) => (c.get_child().style ?? '').includes('background-color') === (i % 2 === 1)),
+            shown.map(c => c.get_child().style).join(' | '));
+        await shot('09-pill', 0, 0, 1600, 40);
+
+        // tint follows visibility: hiding an item re-alternates the rest
+        settings.set_string('current-room', 'Waschküche');
+        await sleep(500);
+        const shown2 = kids().filter(c => c.visible);
+        check('tint re-alternates after a room change', shown2.every((c, i) => (c.get_child().style ?? '').includes('background-color') === (i % 2 === 1)));
+        await shot('10-pill-room', 0, 0, 1600, 40);
+        settings.set_string('alternate-shade', 'darker');
+        settings.set_boolean('group-pill', false);
+        settings.set_int('item-padding', 2);
+        await sleep(500);
+        check('pill off clears group style', !group().style);
+        await shot('11-darker-no-pill', 0, 0, 1600, 40);
     }
 }

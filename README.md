@@ -9,7 +9,9 @@ A GNOME Shell 51 extension that puts Home Assistant entities in the top bar: pro
 | Right-click | Pinned popup (closes on Esc or a click outside) |
 | Middle-click | Open in Home Assistant |
 
-Items can be assigned to a room. Once any item has a room, a room switcher appears in the panel (click or scroll to cycle, hover to pick, or choose "All rooms"). Items in other rooms are hidden; items without a room are always shown.
+All items sit next to each other in one group. Under Appearance in the prefs you can set the space around items, tint every second item lighter or darker (to tell items apart when spacing is tight), and draw a pill around the whole group (background, outline, radius, padding and inset are configurable).
+
+Items can be assigned to a room. Once any item has a room, a room switcher appears in the panel (click or scroll to cycle, hover to pick, or choose "All rooms"). It sits before or after the items, and can show just its icon. Items in other rooms are hidden; items without a room are always shown.
 
 Items whose entity is `unavailable`/`unknown` hide themselves. Bars can also hide on given status states (`idle`, `not_running`…) or at 0 %. Updates arrive live over the Home Assistant WebSocket API (`subscribe_entities`), and the client reconnects with backoff.
 

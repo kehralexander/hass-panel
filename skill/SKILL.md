@@ -15,6 +15,9 @@ hp set ID k=v ...             # lists: k=a,b  k+=a  k-=a ; clear: k=
 hp rm ID ... | hp mv ID POS
 hp room [NAME|all]            # list rooms (* = selected) / select one
 hp conf [k=v]                 # panel-box=left|center|right panel-index bar-width hover-delay ha-url allow-insecure-tls current-room
+                              # room-switcher-position=start|end room-show-name=true|false item-padding=0..24 (12 = GNOME default)
+                              # alternate-shade=none|lighter|darker alternate-strength=1..50 (% tint on every 2nd visible item)
+                              # group-pill=true|false pill-color=CSS pill-border-color=CSS pill-border-width=0..4 pill-radius=0..99 pill-padding=0..24 pill-inset=0..10
 hp dump > f.json | hp load f.json
 ```
 

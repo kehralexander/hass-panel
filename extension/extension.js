@@ -25,9 +25,20 @@ const CAMERA_REFRESH_MS = 1500; // pause between frames while the popup is open
 const CAMERA_RETRY_MS = 5000;
 const TARGET_DEBOUNCE_MS = 700; // wait for more +/- clicks before calling climate.set_temperature
 const TARGET_HOLD_MS = 5000; // show the sent target until HA confirms it (or this long)
+// settings that only restyle the group; anything else rebuilds
+const GROUP_STYLE_KEYS = [
+    'item-padding', 'alternate-shade', 'alternate-strength', 'group-pill', 'pill-color',
+    'pill-border-color', 'pill-border-width', 'pill-radius', 'pill-padding', 'pill-inset',
+];
 const LEVEL_CLASSES = ['hass-level-low', 'hass-level-mid', 'hass-level-high', 'hass-level-done'];
 
 // ------------------------------------------------------------------ helpers
+
+/** A user-supplied CSS color, or transparent if it doesn't parse (keeps the inline style valid). */
+function cssColor(text) {
+    const [ok] = Cogl.Color.from_string(text.trim());
+    return ok ? text.trim() : 'transparent';
+}
 
 function commonWordPrefix(names) {
     const lists = names.filter(Boolean).map(n => n.split(' '));
@@ -1034,7 +1045,11 @@ class HassRoomIndicator extends HassIndicator {
         this.add_style_class_name('hass-room-indicator');
         this._rooms = rooms;
         this._box.add_child(this.makeIcon('mdi-floor-plan'));
-        this._label = new St.Label({style_class: 'hass-label', y_align: Clutter.ActorAlign.CENTER});
+        this._label = new St.Label({
+            style_class: 'hass-label',
+            y_align: Clutter.ActorAlign.CENTER,
+            visible: ext.settings.get_boolean('room-show-name'),
+        });
         this._box.add_child(this._label);
 
         const title = this.addRow(new InfoRow('Room'));
@@ -1140,6 +1155,9 @@ export default class HassPanelExtension extends Extension {
             'changed::panel-box', () => this._rebuild(),
             'changed::panel-index', () => this._rebuild(),
             'changed::bar-width', () => this._rebuild(),
+            'changed::room-switcher-position', () => this._rebuild(),
+            'changed::room-show-name', () => this._rebuild(),
+            ...GROUP_STYLE_KEYS.flatMap(k => [`changed::${k}`, () => this._syncGroup()]),
             'changed::current-room', () => this._applyRoom(),
             'changed::ha-url', () => this._configure(),
             'changed::ha-token', () => this._configure(),
@@ -1171,38 +1189,104 @@ export default class HassPanelExtension extends Extension {
     // --- setup
 
     _destroyIndicators() {
+        const group = this._group;
+        this._group = null; // stops _syncGroup while children go away
+        // the status indicator outlives rebuilds: take it out before the group goes
+        if (this._statusIndicator)
+            group?.remove_child(this._statusIndicator.container);
         this._indicators.forEach(i => i.destroy());
         this._indicators = [];
         this._roomIndicator?.destroy();
         this._roomIndicator = null;
+        group?.destroy();
+    }
+
+    /**
+     * Registers the indicator with the panel (statusArea, menu manager) and moves its
+     * container into the extension's group box, so all items sit next to each other
+     * and can share one pill background.
+     */
+    _addToGroup(role, indicator, atStart = false) {
+        Main.panel.addToStatusArea(role, indicator, 0, this.settings.get_string('panel-box'));
+        const container = indicator.container;
+        container.get_parent()?.remove_child(container);
+        if (atStart)
+            this._group.insert_child_at_index(container, 0);
+        else
+            this._group.add_child(container);
+        container.connect('notify::visible', () => this._syncGroup());
     }
 
     _rebuild() {
         this._destroyIndicators();
         this._items = parseItems(this.settings.get_string('items'));
-        const box = this.settings.get_string('panel-box');
-        let index = this.settings.get_int('panel-index');
 
-        // The room switcher goes on the side that doesn't move when rooms hide items:
-        // after the items in the right box, before them elsewhere.
+        const boxes = {left: Main.panel._leftBox, center: Main.panel._centerBox, right: Main.panel._rightBox};
+        const panelBox = boxes[this.settings.get_string('panel-box')] ?? Main.panel._rightBox;
+        this._group = new St.BoxLayout({style_class: 'hass-group', y_align: Clutter.ActorAlign.FILL});
+        panelBox.insert_child_at_index(this._group, this.settings.get_int('panel-index'));
+        if (this._statusIndicator) // its notify::visible handler from _addToGroup still applies
+            this._group.add_child(this._statusIndicator.container);
+
         this._rooms = itemRooms(this._items);
-        if (this._rooms.length) {
+        const roomAtStart = this.settings.get_string('room-switcher-position') === 'start';
+        const addRoom = () => {
             this._roomIndicator = new RoomIndicator(this, this._rooms);
-            const after = box === 'right';
-            Main.panel.addToStatusArea(`hass-panel-${this.uuid}-room`, this._roomIndicator,
-                after ? index + this._items.length : index++, box);
-        }
+            this._addToGroup(`hass-panel-${this.uuid}-room`, this._roomIndicator);
+        };
+        if (this._rooms.length && roomAtStart)
+            addRoom();
 
         const classes = {toggle: ToggleIndicator, climate: ClimateIndicator, bar: BarIndicator};
         this._items.forEach((item, i) => {
             const ind = new classes[item.type](this, item);
-            Main.panel.addToStatusArea(`hass-panel-${this.uuid}-${item.id}-${i}`, ind, index + i, box);
+            this._addToGroup(`hass-panel-${this.uuid}-${item.id}-${i}`, ind);
             ind.sync();
             ind.setStale(this.client.status !== Status.CONNECTED);
             this._indicators.push(ind);
         });
+
+        if (this._rooms.length && !roomAtStart)
+            addRoom();
         this._applyRoom();
+        this._syncGroup();
         this._configure();
+    }
+
+    /** Spacing, alternating tints and the optional pill; reruns whenever an item shows or hides. */
+    _syncGroup() {
+        const group = this._group;
+        if (!group)
+            return;
+        const s = this.settings;
+        const pill = s.get_boolean('group-pill');
+        const pad = s.get_int('item-padding');
+        const radius = s.get_int('pill-radius');
+        const shade = s.get_string('alternate-shade');
+        const tint = {lighter: '255, 255, 255', darker: '0, 0, 0'}[shade];
+        const alpha = s.get_int('alternate-strength') / 100;
+
+        const shown = group.get_children().filter(c => c.visible);
+        group.visible = shown.length > 0;
+        group.style = pill
+            ? `background-color: ${cssColor(s.get_string('pill-color'))};
+               border: ${s.get_int('pill-border-width')}px solid ${cssColor(s.get_string('pill-border-color'))};
+               border-radius: ${radius}px;
+               padding: 0 ${s.get_int('pill-padding')}px;
+               margin: ${s.get_int('pill-inset')}px 0;`
+            : null;
+
+        shown.forEach((container, i) => {
+            const button = container.get_child();
+            if (!button)
+                return;
+            let style = `-natural-hpadding: ${pad}px; -minimum-hpadding: ${Math.min(pad, 6)}px;`;
+            if (pill) // the pill already insets from the panel edge: let hover fill it
+                style += `border-width: 0; border-radius: ${radius}px;`;
+            if (tint && i % 2 === 1)
+                style += `background-color: rgba(${tint}, ${alpha});`;
+            button.style = style;
+        });
     }
 
     /** The selected room; a room that no longer exists means all rooms. */
@@ -1251,8 +1335,8 @@ export default class HassPanelExtension extends Extension {
         if (text) {
             if (!this._statusIndicator) {
                 this._statusIndicator = new StatusIndicator(this);
-                Main.panel.addToStatusArea(`hass-panel-${this.uuid}-status`, this._statusIndicator,
-                    this.settings.get_int('panel-index'), this.settings.get_string('panel-box'));
+                this._addToGroup(`hass-panel-${this.uuid}-status`, this._statusIndicator, true);
+                this._syncGroup();
             }
             this._statusIndicator.setStatus(text);
         } else if (connected || status === Status.CONNECTING) {
