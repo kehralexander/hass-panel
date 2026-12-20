@@ -1,13 +1,15 @@
 # hass-panel
 
-A GNOME Shell 51 extension that puts Home Assistant entities in the top bar: progress bars (3D printers, washing machine, dishwasher, battery…) and light/switch toggles.
+A GNOME Shell 51 extension that puts Home Assistant entities in the top bar: progress bars (3D printers, washing machine, dishwasher, battery…; horizontal, vertical or as a ring), light/switch toggles and thermostats.
 
 | Interaction | Effect |
 |---|---|
-| Left-click | Primary action (bars: open the HA device page; toggles: toggle the group). Configurable per item. |
+| Left-click | Primary action (bars: open the HA device page; toggles: toggle the group; thermostats: pin the popup). Configurable per item. |
 | Hover | Popup with details and controls (switches, brightness/colour-temperature sliders) |
 | Right-click | Pinned popup (closes on Esc or a click outside) |
 | Middle-click | Open in Home Assistant |
+
+Items can be assigned to a room. Once any item has a room, a room switcher appears in the panel (click or scroll to cycle, hover to pick, or choose "All rooms"). Items in other rooms are hidden; items without a room are always shown.
 
 Items whose entity is `unavailable`/`unknown` hide themselves. Bars can also hide on given status states (`idle`, `not_running`…) or at 0 %. Updates arrive live over the Home Assistant WebSocket API (`subscribe_entities`), and the client reconnects with backoff.
 

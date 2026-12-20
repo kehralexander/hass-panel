@@ -33,7 +33,8 @@ async function shot(name, x = 600, y = 0, w = 1000, h = 520) {
 }
 
 const hassIndicators = () => Object.entries(Main.panel.statusArea)
-    .filter(([k]) => k.startsWith('hass-panel-') && !k.endsWith('-status')).map(([, v]) => v);
+    .filter(([k]) => k.startsWith('hass-panel-') && !k.endsWith('-status') && !k.endsWith('-room')).map(([, v]) => v);
+const roomIndicator = () => Object.entries(Main.panel.statusArea).find(([k]) => k.startsWith('hass-panel-') && k.endsWith('-room'))?.[1];
 const statusIndicators = () => Object.keys(Main.panel.statusArea).filter(k => k.startsWith('hass-panel-') && k.endsWith('-status'));
 
 export default class Driver extends Extension {
@@ -69,12 +70,19 @@ export default class Driver extends Extension {
         };
         const ext = Main.extensionManager.lookup(UUID);
         check('extension enabled without errors', ext?.state === 1 && !(ext.errors?.length), JSON.stringify(ext?.errors ?? []));
-        check('six indicators created', inds.length === 6, String(inds.length));
-        for (const [id, visible] of [['kobrax', true], ['kobra4', false], ['washer', true], ['dishwasher', false], ['battery', true], ['ambiente', true]])
+        check('seven indicators created', inds.length === 7, String(inds.length));
+        for (const [id, visible] of [['kobrax', true], ['kobra4', false], ['washer', true], ['dishwasher', false], ['battery', true], ['ambiente', true], ['heizung', true]])
             check(`${id} visible=${visible}`, byId(id)?.container.visible === visible);
         check('kobrax text', byId('kobrax').accessible_name === 'Kobra X: 95%, 11m remaining', byId('kobrax').accessible_name);
         check('battery text', byId('battery').accessible_name === 'Hausbatterie: 40%', byId('battery').accessible_name);
         check('lights all on', byId('ambiente').accessible_name === 'Ambiente: 3 of 3 on', byId('ambiente').accessible_name);
+        check('battery is a ring at 40%', byId('battery')._bar.constructor.name === 'HassRingBar' && Math.abs(byId('battery')._bar.fraction - 0.4) < 1e-6);
+        check('washer bar is vertical', byId('washer')._bar._vertical === true && byId('washer')._bar.height > byId('washer')._bar.width,
+            `${byId('washer')._bar.width}x${byId('washer')._bar.height}`);
+        const hz = byId('heizung');
+        check('climate text', hz.accessible_name === 'Heizung: 18.3°, target 18.5°, heating', hz.accessible_name);
+        check('climate panel value', hz._valueLabel.text === '18.3° → 18.5°', hz._valueLabel.text);
+        check('room switcher shows all rooms', roomIndicator()?._label.text === 'All rooms', roomIndicator()?._label.text);
         await shot('01-panel', 0, 0, 1600, 40);
 
         const seat = global.stage.context.get_backend().get_default_seat();
@@ -100,9 +108,15 @@ export default class Driver extends Extension {
         await move(...center(kx));
         await sleep(800);
         check('hover opens popup', kx._popup.isOpen);
-        await shot('02-hover-kobrax');
+        await sleep(700);
+        const cam = kx._camera;
+        check('camera runs while popup is open', cam?.running === true);
+        check('camera shows a frame', !!cam?.content && !cam._label.visible, cam?._label.text);
+        check('camera keeps 16:9', Math.abs(cam.height / cam.width - 9 / 16) < 0.02, `${cam.width}x${cam.height}`);
+        await shot('02-hover-kobrax', 600, 0, 1000, 720);
         await away();
         check('leaving closes popup', !kx._popup.isOpen);
+        check('camera stops when popup closes', !cam.running);
 
         const li = byId('ambiente');
         await move(...center(li));
@@ -148,13 +162,57 @@ export default class Driver extends Extension {
         await shot('04-lights-popup');
         li._popup.close({animate: false});
 
+        // climate popup: +2 steps → one debounced set_temperature, mode → off
+        hz._popup.open({animate: false});
+        await sleep(300);
+        check('climate modes listed', [...hz._modeButtons.keys()].join() === 'heat,off' && hz._modeButtons.get('heat').checked);
+        check('climate presets listed', hz._presetItem.visible && hz._presetItem.label.text === 'Preset: None', hz._presetItem.label.text);
+        check('window detail row', hz._detailRows[0][1].visible);
+        hz._plus.emit('clicked', 1);
+        hz._plus.emit('clicked', 1);
+        check('target updates immediately', hz._targetLabel.text === '19.5 °C', hz._targetLabel.text);
+        await shot('06-climate-popup');
+        await sleep(1500);
+        check('target confirmed by HA', hz._ext.client.getState(hz.item.entity).attributes.temperature === 19.5);
+        hz._modeButtons.get('off').emit('clicked', 1);
+        await sleep(800);
+        check('mode off applied', hz.accessible_name === 'Heizung: 18.3°, off', hz.accessible_name);
+        hz._popup.close({animate: false});
+
+        // rooms: click cycles Waschküche → Arbeitszimmer; no-room items always visible
+        const room = roomIndicator();
+        await move(...center(room));
+        await click(Clutter.BUTTON_PRIMARY);
+        await sleep(500);
+        const vis = id => byId(id).container.visible;
+        check('room Waschküche selected', room._label.text === 'Waschküche', room._label.text);
+        check('Waschküche shows washer only', vis('washer') && !vis('ambiente') && !vis('heizung') && vis('kobrax') && vis('battery'));
+        await shot('07-room-waschkueche', 0, 0, 1600, 40);
+        const right = () => room.get_transformed_position()[0] + room.get_transformed_size()[0];
+        const rx = right();
+        await move(...center(room));
+        await click(Clutter.BUTTON_PRIMARY);
+        await sleep(500);
+        check('room switcher stays put in the right box', Math.abs(right() - rx) < 1, `${rx} → ${right()}`);
+        check('room Arbeitszimmer selected', room._label.text === 'Arbeitszimmer', room._label.text);
+        check('Arbeitszimmer shows lights and climate', !vis('washer') && vis('ambiente') && vis('heizung') && vis('kobrax'));
+        await away();
+        await move(...center(room));
+        await sleep(900);
+        check('room popup lists rooms', room._popup.isOpen && room._rows.size === 3);
+        await shot('08-room-popup');
+        room._rows.get('').activate(Clutter.get_current_event());
+        await sleep(300);
+        check('all rooms restores everything', vis('washer') && vis('ambiente') && vis('heizung'));
+        await away();
+
         // disable / enable cycle
         await Main.extensionManager.disableExtension(UUID);
         await sleep(500);
         check('disable removes all indicators', hassIndicators().length === 0 && statusIndicators().length === 0);
         await Main.extensionManager.enableExtension(UUID);
         await sleep(1500);
-        check('re-enable restores indicators', hassIndicators().length === 6, String(hassIndicators().length));
+        check('re-enable restores indicators', hassIndicators().length === 7 && !!roomIndicator(), String(hassIndicators().length));
 
         // auth failure → status indicator, recovery
         const settings = Main.extensionManager.lookup(UUID).stateObj.settings;

@@ -1,4 +1,6 @@
 import Clutter from 'gi://Clutter';
+import Cogl from 'gi://Cogl';
+import GdkPixbuf from 'gi://GdkPixbuf';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
@@ -14,10 +16,16 @@ import {HAClient, Status} from './lib/haClient.js';
 import {
     parseItems, itemEntities, isUnavailable, numeric, friendlyName, shortName,
     remainingMinutes, formatDuration, formatClock, formatState, splitList,
+    itemRooms, inRoom, nextRoom, formatTemp, stepTemp,
 } from './lib/items.js';
 
 const CLOSE_DELAY_MS = 350;
 const SERVICE_DEBOUNCE_MS = 200;
+const CAMERA_REFRESH_MS = 1500; // pause between frames while the popup is open
+const CAMERA_RETRY_MS = 5000;
+const TARGET_DEBOUNCE_MS = 700; // wait for more +/- clicks before calling climate.set_temperature
+const TARGET_HOLD_MS = 5000; // show the sent target until HA confirms it (or this long)
+const LEVEL_CLASSES = ['hass-level-low', 'hass-level-mid', 'hass-level-high', 'hass-level-done'];
 
 // ------------------------------------------------------------------ helpers
 
@@ -65,12 +73,13 @@ function removeTimeout(obj, key) {
 
 const ProgressBar = GObject.registerClass(
 class HassProgressBar extends St.Widget {
-    _init(params = {}) {
+    _init({vertical = false, ...params} = {}) {
         super._init({
-            style_class: 'hass-bar-track',
+            style_class: vertical ? 'hass-bar-track hass-bar-vertical' : 'hass-bar-track',
             y_align: Clutter.ActorAlign.CENTER,
             ...params,
         });
+        this._vertical = vertical;
         this._fill = new St.Widget({style_class: 'hass-bar-fill'});
         this.add_child(this._fill);
         this._fraction = 0;
@@ -89,7 +98,7 @@ class HassProgressBar extends St.Widget {
     }
 
     setLevelClass(cls) {
-        for (const c of ['hass-level-low', 'hass-level-mid', 'hass-level-high', 'hass-level-done'])
+        for (const c of LEVEL_CLASSES)
             this._fill.remove_style_class_name(c);
         if (cls)
             this._fill.add_style_class_name(cls);
@@ -98,13 +107,71 @@ class HassProgressBar extends St.Widget {
     vfunc_allocate(box) {
         this.set_allocation(box);
         const content = this.get_theme_node().get_content_box(box);
-        const w = content.x2 - content.x1;
         const fillBox = new Clutter.ActorBox();
         fillBox.x1 = content.x1;
+        fillBox.x2 = content.x2;
         fillBox.y1 = content.y1;
-        fillBox.x2 = content.x1 + Math.round(w * this._fraction);
         fillBox.y2 = content.y2;
+        if (this._vertical) // fills from the bottom up
+            fillBox.y1 = content.y2 - Math.round((content.y2 - content.y1) * this._fraction);
+        else
+            fillBox.x2 = content.x1 + Math.round((content.x2 - content.x1) * this._fraction);
         this._fill.allocate(fillBox);
+    }
+});
+
+/**
+ * Circular progress: a ring drawn clockwise from 12 o'clock. The fill colour is the CSS `color`
+ * (level classes change it), the track `-hass-track-color`, the stroke `-hass-ring-width`.
+ */
+const RingBar = GObject.registerClass(
+class HassRingBar extends St.DrawingArea {
+    _init(params = {}) {
+        super._init({style_class: 'hass-ring', y_align: Clutter.ActorAlign.CENTER, ...params});
+        this._fraction = 0;
+    }
+
+    set fraction(f) {
+        f = Math.max(0, Math.min(1, Number.isFinite(f) ? f : 0));
+        if (f === this._fraction)
+            return;
+        this._fraction = f;
+        this.queue_repaint();
+    }
+
+    get fraction() {
+        return this._fraction;
+    }
+
+    setLevelClass(cls) {
+        for (const c of LEVEL_CLASSES)
+            this.remove_style_class_name(c);
+        if (cls)
+            this.add_style_class_name(cls);
+    }
+
+    vfunc_repaint() {
+        const node = this.get_theme_node();
+        const cr = this.get_context();
+        const [w, h] = this.get_surface_size();
+        const [hasWidth, width] = node.lookup_length('-hass-ring-width', false);
+        const lw = hasWidth ? width : 3;
+        const r = Math.min(w, h) / 2 - lw / 2;
+        const rgba = c => cr.setSourceRGBA(c.red / 255, c.green / 255, c.blue / 255, c.alpha / 255);
+        cr.setLineWidth(lw);
+        const [hasTrack, track] = node.lookup_color('-hass-track-color', false);
+        if (hasTrack) {
+            rgba(track);
+            cr.arc(w / 2, h / 2, r, 0, 2 * Math.PI);
+            cr.stroke();
+        }
+        if (this._fraction > 0) {
+            rgba(node.get_foreground_color());
+            const start = -Math.PI / 2;
+            cr.arc(w / 2, h / 2, r, start, start + 2 * Math.PI * this._fraction);
+            cr.stroke();
+        }
+        cr.$dispose();
     }
 });
 
@@ -125,6 +192,130 @@ class HassInfoRow extends PopupMenu.PopupBaseMenuItem {
 
     set value(t) {
         this._value.text = t ?? '';
+    }
+});
+
+function decodeImage(bytes, cancellable) {
+    return new Promise((resolve, reject) => {
+        GdkPixbuf.Pixbuf.new_from_stream_async(Gio.MemoryInputStream.new_from_bytes(bytes), cancellable, (_o, res) => {
+            try {
+                resolve(GdkPixbuf.Pixbuf.new_from_stream_finish(res));
+            } catch (e) {
+                reject(e);
+            }
+        });
+    });
+}
+
+function isCancelled(e) {
+    return e?.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED);
+}
+
+/**
+ * Camera snapshot that refreshes while running (i.e. while its popup is open).
+ * Frames come from HA's /api/camera_proxy, scaled server-side to the widget's width;
+ * the next one is requested CAMERA_REFRESH_MS after the previous one is shown.
+ */
+const CameraView = GObject.registerClass(
+class HassCameraView extends St.Widget {
+    _init(client, entityId) {
+        super._init({
+            style_class: 'hass-camera',
+            x_expand: true,
+            layout_manager: new Clutter.BinLayout(),
+            content_gravity: Clutter.ContentGravity.RESIZE_ASPECT,
+        });
+        this._client = client;
+        this._entity = entityId;
+        this._aspect = 9 / 16;
+        this._content = null;
+        this._cancellable = null;
+        this._timerId = 0;
+        this._label = new St.Label({
+            style_class: 'hass-camera-label',
+            text: 'Loading camera…',
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this.add_child(this._label);
+        this.connect('destroy', () => this.stop());
+    }
+
+    // width comes from CSS min-width + x_expand, never from the (possibly long) status label
+    vfunc_get_preferred_width(_forHeight) {
+        return this.get_theme_node().adjust_preferred_width(0, 0);
+    }
+
+    vfunc_get_preferred_height(forWidth) {
+        if (forWidth < 0)
+            [, forWidth] = this.get_preferred_width(-1);
+        const h = Math.round(forWidth * this._aspect);
+        return [h, h];
+    }
+
+    get running() {
+        return this._cancellable !== null;
+    }
+
+    start() {
+        if (this.running)
+            return;
+        this._cancellable = new Gio.Cancellable();
+        this._loop(this._cancellable);
+    }
+
+    stop() {
+        removeTimeout(this, '_timerId');
+        this._cancellable?.cancel();
+        this._cancellable = null;
+    }
+
+    async _loop(cancellable) {
+        let delay = CAMERA_REFRESH_MS;
+        try {
+            // request ≥ the shown size (device pixels), rounded so HA/Frigate can cache it
+            const width = Math.max(320, Math.ceil((this.width || 400) / 80) * 80);
+            const bytes = await this._client.fetchBytes(`/api/camera_proxy/${this._entity}`,
+                {width, height: Math.round(width * this._aspect)}, cancellable);
+            const pixbuf = await decodeImage(bytes, cancellable);
+            if (cancellable.is_cancelled())
+                return;
+            this._show(pixbuf);
+        } catch (e) {
+            if (isCancelled(e) || cancellable.is_cancelled())
+                return;
+            this._label.text = `Camera unavailable: ${e.message}`;
+            this._label.show();
+            if (this._content)
+                this.opacity = 128;
+            delay = CAMERA_RETRY_MS;
+        }
+        this._timerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, () => {
+            this._timerId = 0;
+            if (!cancellable.is_cancelled())
+                this._loop(cancellable);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _show(pixbuf) {
+        const w = pixbuf.get_width(), h = pixbuf.get_height();
+        if (!this._content || this._content.get_preferred_width() !== w || this._content.get_preferred_height() !== h) {
+            this._content = St.ImageContent.new_with_preferred_size(w, h);
+            this.content = this._content;
+        }
+        const aspect = h / w;
+        if (Math.abs(aspect - this._aspect) > 0.001) {
+            this._aspect = aspect;
+            this.queue_relayout();
+        }
+        this._content.set_bytes(
+            this.get_context().get_backend().get_cogl_context(),
+            pixbuf.read_pixel_bytes(),
+            pixbuf.get_has_alpha() ? Cogl.PixelFormat.RGBA_8888 : Cogl.PixelFormat.RGB_888,
+            w, h, pixbuf.get_rowstride());
+        this._label.hide();
+        this.opacity = 255;
     }
 });
 
@@ -161,6 +352,7 @@ class HassIndicator extends PanelMenu.Button {
                 this._onPopupOpened?.();
             } else {
                 this.remove_style_pseudo_class('active');
+                this._onPopupClosed?.();
                 if (this._pinned) {
                     this._pinned = false;
                     // let the menu manager drop its grab first
@@ -274,10 +466,39 @@ class HassIndicator extends PanelMenu.Button {
         this._ext.openUrl(await this._ext.deviceUrl(this.mainEntity));
     }
 
+    /** Shown according to the entity states (unavailable, hide states…). */
     setShown(shown) {
+        this._stateShown = shown;
+        this._updateVisible();
+    }
+
+    /** Shown according to the selected room. */
+    setRoomShown(shown) {
+        this._roomShown = shown;
+        this._updateVisible();
+    }
+
+    _updateVisible() {
+        const shown = this._stateShown !== false && this._roomShown !== false;
         this.container.visible = shown;
         if (!shown && this._popup.isOpen)
             this._popup.close({animate: false});
+    }
+
+    /** Popup rows for the item's extra `details` entities. */
+    addDetailRows() {
+        this._detailRows = (this.item.details ?? []).map(id => [id, this.addRow(new InfoRow(id))]);
+    }
+
+    syncDetailRows(prefix) {
+        for (const [id, row] of this._detailRows ?? []) {
+            const st = this._ext.client.getState(id);
+            row.visible = !!st && !isUnavailable(st);
+            if (row.visible) {
+                row.key = shortName(friendlyName(st, id), prefix);
+                row.value = formatState(st);
+            }
+        }
     }
 
     setStale(stale) {
@@ -316,7 +537,12 @@ class HassBarIndicator extends HassIndicator {
         if (item.showLabel && item.label)
             this._box.add_child(new St.Label({text: item.label, style_class: 'hass-label', y_align: Clutter.ActorAlign.CENTER}));
 
-        this._bar = new ProgressBar({style: `width: ${ext.settings.get_int('bar-width')}px;`});
+        if (item.barStyle === 'circle')
+            this._bar = new RingBar();
+        else if (item.barStyle === 'vertical')
+            this._bar = new ProgressBar({vertical: true});
+        else
+            this._bar = new ProgressBar({style: `width: ${ext.settings.get_int('bar-width')}px;`});
         this._box.add_child(this._bar);
         this._valueLabel = new St.Label({style_class: 'hass-value', y_align: Clutter.ActorAlign.CENTER});
         this._box.add_child(this._valueLabel);
@@ -329,8 +555,13 @@ class HassBarIndicator extends HassIndicator {
         this._bigValue = new St.Label({style_class: 'hass-info-value', y_align: Clutter.ActorAlign.CENTER});
         barRow.add_child(this._bigBar);
         barRow.add_child(this._bigValue);
+        if (item.camera) {
+            const camRow = this.addRow(new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false, style_class: 'hass-camera-row'}));
+            this._camera = new CameraView(ext.client, item.camera);
+            camRow.add_child(this._camera);
+        }
         this._remainingRow = this.addRow(new InfoRow('Remaining'));
-        this._detailRows = item.details.map(id => [id, this.addRow(new InfoRow(id))]);
+        this.addDetailRows();
         this.addRow(new PopupMenu.PopupSeparatorMenuItem());
         const open = this.addRow(new PopupMenu.PopupMenuItem('Open in Home Assistant'));
         open.connect('activate', () => this.openInHA());
@@ -338,6 +569,14 @@ class HassBarIndicator extends HassIndicator {
 
     get mainEntity() {
         return this.item.entity;
+    }
+
+    _onPopupOpened() {
+        this._camera?.start();
+    }
+
+    _onPopupClosed() {
+        this._camera?.stop();
     }
 
     sync() {
@@ -394,14 +633,7 @@ class HassBarIndicator extends HassIndicator {
         this._remainingRow.visible = remMin !== null;
         if (remMin !== null)
             this._remainingRow.value = remMin > 0 ? `${rem}  ·  ≈ ${formatClock(remMin)}` : 'done';
-        for (const [id, row] of this._detailRows) {
-            const st = ha.getState(id);
-            row.visible = !!st && !isUnavailable(st);
-            if (row.visible) {
-                row.key = shortName(friendlyName(st, id), prefix);
-                row.value = formatState(st);
-            }
-        }
+        this.syncDetailRows(prefix);
     }
 });
 
@@ -575,6 +807,294 @@ class HassToggleIndicator extends HassIndicator {
     }
 });
 
+// ---------------------------------------------------------------- climate
+
+const HVAC_LABELS = {off: 'Off', heat: 'Heat', cool: 'Cool', heat_cool: 'Heat/Cool', auto: 'Auto', dry: 'Dry', fan_only: 'Fan'};
+const hvacLabel = s => HVAC_LABELS[s] ?? String(s).replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
+
+const ClimateIndicator = GObject.registerClass(
+class HassClimateIndicator extends HassIndicator {
+    _init(ext, item) {
+        super._init(ext, item, item.label || item.entity);
+        this._targetTimer = 0;
+        this._pending = null; // {temp, at}: target the user set that HA has not confirmed yet
+
+        this._icon = this.makeIcon(item.icon || 'mdi-thermostat');
+        this._box.add_child(this._icon);
+        if (item.showLabel && item.label)
+            this._box.add_child(new St.Label({text: item.label, style_class: 'hass-label', y_align: Clutter.ActorAlign.CENTER}));
+        this._valueLabel = new St.Label({style_class: 'hass-value', y_align: Clutter.ActorAlign.CENTER});
+        this._box.add_child(this._valueLabel);
+
+        // popup
+        this._title = this.addRow(new InfoRow(''));
+        this._title.add_style_class_name('hass-popup-title');
+        this._currentRow = this.addRow(new InfoRow('Current'));
+
+        const tRow = this.addRow(new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false, style_class: 'hass-info-row hass-climate-target'}));
+        tRow.add_child(new St.Label({text: 'Target', x_expand: true, style_class: 'hass-info-key', y_align: Clutter.ActorAlign.CENTER}));
+        const stepButton = (icon, dir) => {
+            const b = new St.Button({
+                style_class: 'button hass-step-button',
+                can_focus: true,
+                child: new St.Icon({icon_name: icon, icon_size: 14}),
+                accessible_name: dir < 0 ? 'Lower target temperature' : 'Raise target temperature',
+            });
+            b.connect('clicked', () => this.stepTarget(dir));
+            return b;
+        };
+        this._minus = stepButton('list-remove-symbolic', -1);
+        this._plus = stepButton('list-add-symbolic', 1);
+        this._targetLabel = new St.Label({style_class: 'hass-info-value hass-climate-target-value', y_align: Clutter.ActorAlign.CENTER});
+        tRow.add_child(this._minus);
+        tRow.add_child(this._targetLabel);
+        tRow.add_child(this._plus);
+        this._targetRow = tRow;
+
+        this._modeRow = this.addRow(new PopupMenu.PopupBaseMenuItem({reactive: false, can_focus: false, style_class: 'hass-climate-modes'}));
+        this._modeBox = new St.BoxLayout({style_class: 'hass-mode-box', x_expand: true});
+        this._modeRow.add_child(this._modeBox);
+        this._modeButtons = new Map();
+
+        this._presetItem = new PopupMenu.PopupSubMenuMenuItem('Preset');
+        this._presetItem.menu.itemActivated = () => {}; // keep the popup open on selection
+        this.addRow(this._presetItem);
+        this._presetKeys = '';
+
+        this.addDetailRows();
+        this.addRow(new PopupMenu.PopupSeparatorMenuItem());
+        const open = this.addRow(new PopupMenu.PopupMenuItem('Open in Home Assistant'));
+        open.connect('activate', () => this.openInHA());
+    }
+
+    get defaultAction() {
+        return 'popup';
+    }
+
+    get mainEntity() {
+        return this.item.entity;
+    }
+
+    get _state() {
+        return this._ext.client.getState(this.item.entity);
+    }
+
+    _target(a) {
+        const p = this._pending;
+        if (p && (this._targetTimer || (Date.now() - p.at < TARGET_HOLD_MS && a.temperature !== p.temp)))
+            return p.temp;
+        this._pending = null;
+        return a.temperature;
+    }
+
+    stepTarget(dir) {
+        const a = this._state?.attributes ?? {};
+        const temp = stepTemp({...a, temperature: this._target(a)}, dir);
+        this._pending = {temp, at: Date.now()};
+        removeTimeout(this, '_targetTimer');
+        this._targetTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, TARGET_DEBOUNCE_MS, () => {
+            this._targetTimer = 0;
+            this._pending.at = Date.now();
+            this._ext.callService('climate', 'set_temperature', [this.item.entity], {temperature: temp});
+            return GLib.SOURCE_REMOVE;
+        });
+        this.sync();
+    }
+
+    setMode(mode) {
+        this._ext.callService('climate', 'set_hvac_mode', [this.item.entity], {hvac_mode: mode});
+    }
+
+    /** Off ↔ the last active mode (or the first non-off mode). */
+    toggleAll() {
+        const st = this._state;
+        if (isUnavailable(st))
+            return;
+        const modes = st.attributes?.hvac_modes ?? [];
+        if (st.state !== 'off') {
+            this.setMode('off');
+            return;
+        }
+        const on = modes.includes(this._lastMode) ? this._lastMode : modes.find(m => m !== 'off');
+        if (on)
+            this.setMode(on);
+    }
+
+    _syncModes(modes, current) {
+        if (modes.join() !== [...this._modeButtons.keys()].join()) {
+            this._modeBox.destroy_all_children();
+            this._modeButtons.clear();
+            for (const m of modes) {
+                const b = new St.Button({label: hvacLabel(m), style_class: 'button hass-mode-button', toggle_mode: true, can_focus: true, x_expand: true});
+                b.connect('clicked', () => {
+                    b.checked = true; // the state update unchecks the others
+                    if (this._state?.state !== m)
+                        this.setMode(m);
+                });
+                this._modeBox.add_child(b);
+                this._modeButtons.set(m, b);
+            }
+        }
+        for (const [m, b] of this._modeButtons)
+            b.checked = m === current;
+        this._modeRow.visible = modes.length > 1;
+    }
+
+    _syncPresets(presets, current) {
+        this._presetItem.visible = presets.length > 0;
+        this._presetItem.label.text = `Preset: ${current ? hvacLabel(current) : '—'}`;
+        if (presets.join() !== this._presetKeys) {
+            this._presetKeys = presets.join();
+            this._presetItem.menu.removeAll();
+            this._presetRows = new Map();
+            for (const p of presets) {
+                const row = new PopupMenu.PopupMenuItem(hvacLabel(p));
+                row.connect('activate', () =>
+                    this._ext.callService('climate', 'set_preset_mode', [this.item.entity], {preset_mode: p}));
+                this._presetItem.menu.addMenuItem(row);
+                this._presetRows.set(p, row);
+            }
+        }
+        for (const [p, row] of this._presetRows ?? [])
+            row.setOrnament(p === current ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
+    }
+
+    sync() {
+        const {item} = this;
+        const st = this._state;
+        this.setShown(!isUnavailable(st));
+        if (isUnavailable(st))
+            return;
+
+        const a = st.attributes ?? {};
+        const off = st.state === 'off';
+        if (!off)
+            this._lastMode = st.state;
+        const unit = a.temperature_unit ?? '°';
+        const cur = formatTemp(a.current_temperature);
+        const target = this._target(a);
+        const tgt = formatTemp(target);
+        const action = a.hvac_action ?? '';
+
+        this._icon.opacity = off ? 150 : 255;
+        this._icon.remove_style_class_name('hass-heating');
+        this._icon.remove_style_class_name('hass-cooling');
+        if (action === 'heating' || action === 'preheating')
+            this._icon.add_style_class_name('hass-heating');
+        else if (action === 'cooling')
+            this._icon.add_style_class_name('hass-cooling');
+
+        let text;
+        switch (item.panelText) {
+        case 'none': text = ''; break;
+        case 'target': text = off ? 'off' : tgt; break;
+        case 'both': text = off || !tgt ? cur : `${cur} → ${tgt}`; break;
+        default: text = cur;
+        }
+        this._valueLabel.text = text;
+        this._valueLabel.visible = text !== '';
+        this.accessible_name = `${item.label || friendlyName(st, item.entity)}: ${cur || '—'}` +
+            `${off ? ', off' : tgt ? `, target ${tgt}` : ''}${action && action !== 'off' ? `, ${action}` : ''}`;
+
+        // popup
+        this._title.key = item.label || friendlyName(st, item.entity);
+        this._title.value = hvacLabel(action && action !== 'off' ? action : st.state);
+        const current = [formatTemp(a.current_temperature, ` ${unit}`),
+            a.current_humidity != null ? `${Math.round(a.current_humidity)} %` : ''].filter(Boolean).join('  ·  ');
+        this._currentRow.value = current;
+        this._currentRow.visible = current !== '';
+        const hasTarget = target != null;
+        this._targetRow.visible = hasTarget;
+        if (hasTarget) {
+            this._targetLabel.text = formatTemp(target, ` ${unit}`);
+            this._targetLabel.opacity = off ? 128 : 255;
+            this._minus.reactive = target > (a.min_temp ?? -Infinity);
+            this._plus.reactive = target < (a.max_temp ?? Infinity);
+        }
+        this._syncModes(a.hvac_modes ?? [], st.state);
+        this._syncPresets(a.preset_modes ?? [], a.preset_mode);
+
+        const names = itemEntities(item).map(id => friendlyName(this._ext.client.getState(id), ''));
+        this.syncDetailRows(commonWordPrefix(names));
+    }
+
+    _onDestroy() {
+        removeTimeout(this, '_targetTimer');
+        super._onDestroy();
+    }
+});
+
+// ---------------------------------------------------------------- room switcher
+
+/** Shows the selected room; click / scroll cycles rooms, hover lists them. */
+const RoomIndicator = GObject.registerClass(
+class HassRoomIndicator extends HassIndicator {
+    _init(ext, rooms) {
+        super._init(ext, {clickAction: 'default'}, 'Room');
+        this.add_style_class_name('hass-room-indicator');
+        this._rooms = rooms;
+        this._box.add_child(this.makeIcon('mdi-floor-plan'));
+        this._label = new St.Label({style_class: 'hass-label', y_align: Clutter.ActorAlign.CENTER});
+        this._box.add_child(this._label);
+
+        const title = this.addRow(new InfoRow('Room'));
+        title.add_style_class_name('hass-popup-title');
+        this._rows = new Map();
+        const add = (room, text) => {
+            const row = this.addRow(new PopupMenu.PopupMenuItem(text));
+            row.connect('activate', () => ext.setRoom(room));
+            this._rows.set(room, row);
+        };
+        rooms.forEach(r => add(r, r));
+        this.addRow(new PopupMenu.PopupSeparatorMenuItem());
+        add('', 'All rooms');
+        this._lastScroll = 0;
+    }
+
+    get room() {
+        return this._room ?? '';
+    }
+
+    setRoom(room) {
+        this._room = room;
+        this._label.text = room || 'All rooms';
+        this.accessible_name = `Room: ${room || 'all rooms'}`;
+        for (const [r, row] of this._rows)
+            row.setOrnament(r === room ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE);
+    }
+
+    primaryAction() {
+        this._ext.setRoom(nextRoom(this._rooms, this.room, 1));
+    }
+
+    vfunc_scroll_event(event) {
+        let dir = 0;
+        switch (event.get_scroll_direction()) {
+        case Clutter.ScrollDirection.UP:
+        case Clutter.ScrollDirection.LEFT:
+            dir = -1; break;
+        case Clutter.ScrollDirection.DOWN:
+        case Clutter.ScrollDirection.RIGHT:
+            dir = 1; break;
+        case Clutter.ScrollDirection.SMOOTH: {
+            const [dx, dy] = event.get_scroll_delta();
+            const d = Math.abs(dy) >= Math.abs(dx) ? dy : dx;
+            dir = Math.sign(d);
+            break;
+        }
+        }
+        // one step per gesture-ish burst, so touchpads don't spin through all rooms
+        const now = GLib.get_monotonic_time();
+        if (dir && now - this._lastScroll > 250000) {
+            this._lastScroll = now;
+            this._ext.setRoom(nextRoom(this._rooms, this.room, dir));
+        }
+        return Clutter.EVENT_STOP;
+    }
+
+    sync() {}
+});
+
 // ---------------------------------------------------------------- connection status
 
 const StatusIndicator = GObject.registerClass(
@@ -620,6 +1140,7 @@ export default class HassPanelExtension extends Extension {
             'changed::panel-box', () => this._rebuild(),
             'changed::panel-index', () => this._rebuild(),
             'changed::bar-width', () => this._rebuild(),
+            'changed::current-room', () => this._applyRoom(),
             'changed::ha-url', () => this._configure(),
             'changed::ha-token', () => this._configure(),
             'changed::allow-insecure-tls', () => this._configure(),
@@ -652,23 +1173,52 @@ export default class HassPanelExtension extends Extension {
     _destroyIndicators() {
         this._indicators.forEach(i => i.destroy());
         this._indicators = [];
+        this._roomIndicator?.destroy();
+        this._roomIndicator = null;
     }
 
     _rebuild() {
         this._destroyIndicators();
         this._items = parseItems(this.settings.get_string('items'));
         const box = this.settings.get_string('panel-box');
-        const index = this.settings.get_int('panel-index');
+        let index = this.settings.get_int('panel-index');
 
+        // The room switcher goes on the side that doesn't move when rooms hide items:
+        // after the items in the right box, before them elsewhere.
+        this._rooms = itemRooms(this._items);
+        if (this._rooms.length) {
+            this._roomIndicator = new RoomIndicator(this, this._rooms);
+            const after = box === 'right';
+            Main.panel.addToStatusArea(`hass-panel-${this.uuid}-room`, this._roomIndicator,
+                after ? index + this._items.length : index++, box);
+        }
+
+        const classes = {toggle: ToggleIndicator, climate: ClimateIndicator, bar: BarIndicator};
         this._items.forEach((item, i) => {
-            const Cls = item.type === 'toggle' ? ToggleIndicator : BarIndicator;
-            const ind = new Cls(this, item);
+            const ind = new classes[item.type](this, item);
             Main.panel.addToStatusArea(`hass-panel-${this.uuid}-${item.id}-${i}`, ind, index + i, box);
             ind.sync();
             ind.setStale(this.client.status !== Status.CONNECTED);
             this._indicators.push(ind);
         });
+        this._applyRoom();
         this._configure();
+    }
+
+    /** The selected room; a room that no longer exists means all rooms. */
+    get currentRoom() {
+        const room = this.settings.get_string('current-room');
+        return this._rooms?.includes(room) ? room : '';
+    }
+
+    setRoom(room) {
+        this.settings.set_string('current-room', room);
+    }
+
+    _applyRoom() {
+        const room = this.currentRoom;
+        this._roomIndicator?.setRoom(room);
+        this._indicators.forEach(i => i.setRoomShown(inRoom(i.item, room)));
     }
 
     _configure() {

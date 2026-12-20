@@ -71,3 +71,80 @@
   spacing: 8px;
   padding-left: 2.2em;
 }
+
+/* ---------- camera ---------- */
+.hass-camera-row {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.hass-camera {
+  min-width: 320px;
+  background-color: rgba(0, 0, 0, 0.35);
+  border-radius: 6px;
+}
+
+.hass-camera-label {
+  font-size: 0.85em;
+  color: rgba(255, 255, 255, 0.6);
+  padding: 0 12px;
+}
+
+/* ---------- bar styles ---------- */
+.hass-bar-vertical {
+  width: 7px;
+  height: 16px;
+  border-radius: 2px;
+}
+
+.hass-bar-vertical .hass-bar-fill {
+  border-radius: 2px;
+}
+
+.hass-ring {
+  width: 16px;
+  height: 16px;
+  color: -st-accent-color;
+  -hass-track-color: rgba(127, 127, 127, 0.4);
+  -hass-ring-width: 3px;
+}
+
+.hass-ring.hass-level-low  { color: #e01b24; }
+.hass-ring.hass-level-mid  { color: #f6d32d; }
+.hass-ring.hass-level-high { color: #33d17a; }
+.hass-ring.hass-level-done { color: #33d17a; }
+
+/* ---------- climate ---------- */
+.hass-indicator .hass-icon.hass-heating { color: #ff7800; }
+.hass-indicator .hass-icon.hass-cooling { color: #62a0ea; }
+
+.hass-step-button {
+  padding: 4px;
+  border-radius: 99px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.hass-climate-target-value {
+  min-width: 4.5em;
+  text-align: center;
+}
+
+.hass-mode-box {
+  spacing: 6px;
+}
+
+.hass-mode-button {
+  padding: 4px 10px;
+  min-height: 0;
+}
+
+.hass-mode-button:checked {
+  background-color: -st-accent-color;
+  color: -st-accent-fg-color;
+}
+
+/* ---------- room switcher ---------- */
+.hass-room-indicator .hass-label {
+  font-weight: bold;
+}

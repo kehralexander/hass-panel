@@ -14,6 +14,7 @@ test('normalizeItem fills defaults and coerces lists', () => {
     assert.equal(b.type, 'bar');
     assert.equal(b.max, 100);
     assert.deepEqual(b.details, []);
+    assert.equal(b.camera, '');
 });
 
 test('parseItems tolerates garbage', () => {
@@ -25,6 +26,9 @@ test('parseItems tolerates garbage', () => {
 test('itemEntities', () => {
     const bar = I.normalizeItem({type: 'bar', entity: 'sensor.p', remainingEntity: 'sensor.r', details: ['sensor.d']});
     assert.deepEqual(I.itemEntities(bar), ['sensor.p', 'sensor.r', 'sensor.d']);
+    // the camera is fetched over REST, not subscribed (its access_token rotates every 5 min)
+    const cam = I.normalizeItem({type: 'bar', entity: 'sensor.p', camera: 'camera.c'});
+    assert.deepEqual(I.itemEntities(cam), ['sensor.p']);
     const tog = I.normalizeItem({type: 'toggle', entities: ['light.a']});
     assert.deepEqual(I.itemEntities(tog), ['light.a']);
 });
@@ -68,4 +72,44 @@ test('shortName strips a device prefix only when something remains', () => {
     assert.equal(I.shortName('Anycubic Kobra X File name', 'Anycubic Kobra X'), 'File name');
     assert.equal(I.shortName('Anycubic Kobra X', 'Anycubic Kobra X'), 'Anycubic Kobra X');
     assert.equal(I.shortName('Wand', 'Ambiente Alexander'), 'Wand');
+});
+
+test('climate items', () => {
+    const c = I.normalizeItem({type: 'climate', entity: 'climate.x', details: 'sensor.w', panelText: 'percent'});
+    assert.equal(c.icon, 'mdi-thermostat');
+    assert.equal(c.panelText, 'current'); // bar-only value falls back
+    assert.equal('max' in c, false);
+    assert.deepEqual(I.itemEntities(c), ['climate.x', 'sensor.w']);
+});
+
+test('bar style is validated', () => {
+    assert.equal(I.normalizeItem({type: 'bar'}).barStyle, 'horizontal');
+    assert.equal(I.normalizeItem({type: 'bar', barStyle: 'circle'}).barStyle, 'circle');
+    assert.equal(I.normalizeItem({type: 'bar', barStyle: 'round'}).barStyle, 'horizontal');
+});
+
+test('rooms', () => {
+    const items = [{room: 'Büro'}, {room: ''}, {room: 'Küche'}, {room: 'Büro'}].map(I.normalizeItem);
+    assert.deepEqual(I.itemRooms(items), ['Büro', 'Küche']);
+    assert.equal(I.inRoom(items[0], 'Büro'), true);
+    assert.equal(I.inRoom(items[0], 'Küche'), false);
+    assert.equal(I.inRoom(items[1], 'Küche'), true); // no room: always
+    assert.equal(I.inRoom(items[2], ''), true); // all rooms
+    assert.equal(I.nextRoom(['a', 'b'], 'a'), 'b');
+    assert.equal(I.nextRoom(['a', 'b'], 'b'), 'a');
+    assert.equal(I.nextRoom(['a', 'b'], ''), 'a');
+    assert.equal(I.nextRoom(['a', 'b'], '', -1), 'b');
+    assert.equal(I.nextRoom([], 'a'), '');
+});
+
+test('temperatures', () => {
+    assert.equal(I.formatTemp(18.3), '18.3°');
+    assert.equal(I.formatTemp(18), '18°');
+    assert.equal(I.formatTemp(null), '');
+    assert.equal(I.formatTemp(21.5, ' °C'), '21.5 °C');
+    const a = {temperature: 18.5, target_temp_step: 0.5, min_temp: 4, max_temp: 35};
+    assert.equal(I.stepTemp(a, 1), 19);
+    assert.equal(I.stepTemp(a, -3), 17);
+    assert.equal(I.stepTemp({...a, temperature: 34.8}, 2), 35);
+    assert.equal(I.stepTemp({...a, temperature: 18.3}, 0), 18.5); // snaps to the step
 });

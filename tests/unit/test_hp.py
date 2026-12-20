@@ -50,6 +50,26 @@ class CoerceTest(unittest.TestCase):
         self.assertIn('hideZero=True', line)
         self.assertNotIn('colorMode', line)
 
+    def test_climate_and_room(self):
+        it = dict(hp.DEFAULTS['climate'], id='c', type='climate')
+        hp.apply_kv(it, ['e=climate.x', 'text=both', 'room=Büro'])
+        self.assertEqual((it['entity'], it['panelText'], it['room']), ('climate.x', 'both', 'Büro'))
+        with self.assertRaises(SystemExit):
+            hp.apply_kv(it, ['text=percent'])  # a bar value, not a climate one
+        self.assertIn('0 c climate @Büro', hp.line(0, it))
+
+    def test_bar_style(self):
+        it = bar()
+        hp.apply_kv(it, ['style=circle'])
+        self.assertEqual(it['barStyle'], 'circle')
+        self.assertIn('barStyle=circle', hp.line(0, it))
+        with self.assertRaises(SystemExit):
+            hp.apply_kv(bar(), ['style=round'])
+
+    def test_line_ignores_fields_of_other_types(self):
+        tog = dict(hp.DEFAULTS['toggle'], id='t', type='toggle', max=100)
+        self.assertNotIn('max', hp.line(0, tog))
+
 
 if __name__ == '__main__':
     unittest.main()

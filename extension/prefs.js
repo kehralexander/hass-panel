@@ -7,8 +7,8 @@ import Soup from 'gi://Soup?version=3.0';
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 import {
-    ITEM_TYPES, CLICK_ACTIONS, PANEL_TEXT, COLOR_MODES, BUNDLED_ICONS,
-    parseItems, newItem, normalizeItem, splitList,
+    ITEM_TYPES, CLICK_ACTIONS, PANEL_TEXT, COLOR_MODES, BUNDLED_ICONS, BAR_STYLES, CLIMATE_TEXT,
+    parseItems, newItem, normalizeItem, splitList, itemRooms,
 } from './lib/items.js';
 
 let EXT_DIR = '';
@@ -185,6 +185,34 @@ function iconRow(title, text, onChange) {
     return row;
 }
 
+/** Free-text room entry with a menu of the rooms other items already use. */
+function roomRow(text, rooms, onChange) {
+    const row = entryRow('Room (optional)', text, onChange);
+    row.tooltip_text = 'Shown only while this room is selected in the panel\'s room switcher. Empty = always shown.';
+    const button = new Gtk.MenuButton({icon_name: 'pan-down-symbolic', valign: Gtk.Align.CENTER, css_classes: ['flat'], tooltip_text: 'Existing rooms'});
+    const list = new Gtk.ListBox({selection_mode: Gtk.SelectionMode.NONE, css_classes: ['boxed-list']});
+    const popover = new Gtk.Popover({child: list});
+    popover.connect('show', () => {
+        let child;
+        while ((child = list.get_first_child()))
+            list.remove(child);
+        const known = rooms();
+        if (!known.length)
+            list.append(new Adw.ActionRow({title: 'No rooms yet — type a name'}));
+        for (const room of known) {
+            const r = new Adw.ActionRow({title: GLib.markup_escape_text(room, -1), activatable: true});
+            r.connect('activated', () => {
+                row.text = room;
+                popover.popdown();
+            });
+            list.append(r);
+        }
+    });
+    button.popover = popover;
+    row.add_suffix(button);
+    return row;
+}
+
 // ------------------------------------------------------------------ preferences
 
 export default class HassPanelPreferences extends ExtensionPreferences {
@@ -267,7 +295,8 @@ export default class HassPanelPreferences extends ExtensionPreferences {
                 group.add(new Adw.ActionRow({title: 'No items yet', subtitle: 'Use + to add a progress bar or a toggle.'}));
                 return;
             }
-            items.forEach((item, idx) => group.add(this._itemRow(item, idx, items.length, entities, {
+            const rooms = () => itemRooms(items);
+            items.forEach((item, idx) => group.add(this._itemRow(item, idx, items.length, entities, rooms, {
                 changed: save,
                 move: delta => {
                     const j = idx + delta;
@@ -281,7 +310,7 @@ export default class HassPanelPreferences extends ExtensionPreferences {
                     rebuild();
                 },
                 retype: type => {
-                    items[idx] = normalizeItem({...newItem(type), id: item.id, label: item.label});
+                    items[idx] = normalizeItem({...newItem(type), id: item.id, label: item.label, room: item.room});
                     flush();
                     rebuild(item.id);
                 },
@@ -309,11 +338,12 @@ export default class HassPanelPreferences extends ExtensionPreferences {
         return page;
     }
 
-    _itemRow(item, idx, count, entities, cb, expanded) {
+    _itemRow(item, idx, count, entities, rooms, cb, expanded) {
         const describe = () => item.label || item.entity || item.entities?.join(', ') || '(unnamed)';
+        const subtitle = () => GLib.markup_escape_text(item.room ? `${ITEM_TYPES[item.type]} · ${item.room}` : ITEM_TYPES[item.type], -1);
         const exp = new Adw.ExpanderRow({
             title: GLib.markup_escape_text(describe(), -1),
-            subtitle: ITEM_TYPES[item.type],
+            subtitle: subtitle(),
             expanded,
         });
         exp.add_prefix(item.icon?.startsWith('mdi-')
@@ -323,6 +353,7 @@ export default class HassPanelPreferences extends ExtensionPreferences {
         const set = (key, value) => {
             item[key] = value;
             exp.title = GLib.markup_escape_text(describe(), -1);
+            exp.subtitle = subtitle();
             cb.changed();
         };
 
@@ -340,6 +371,7 @@ export default class HassPanelPreferences extends ExtensionPreferences {
 
         exp.add_row(comboRow('Type', ITEM_TYPES, item.type, t => t !== item.type && cb.retype(t)));
         exp.add_row(entryRow('Label', item.label, v => set('label', v)));
+        exp.add_row(roomRow(item.room, rooms, v => set('room', v.trim())));
 
         if (item.type === 'bar') {
             exp.add_row(entityRow('Value entity (0…max)', item.entity, entities, {}, v => set('entity', v.trim())));
@@ -358,8 +390,16 @@ export default class HassPanelPreferences extends ExtensionPreferences {
             hide.tooltip_text = 'E.g. "idle, offline". The item is also hidden whenever the value entity is unavailable/unknown.';
             exp.add_row(hide);
             exp.add_row(switchRow('Hide at 0', 'Useful for appliances that report 0 % when idle', item.hideZero, v => set('hideZero', v)));
+            exp.add_row(comboRow('Style in the panel', BAR_STYLES, item.barStyle, v => set('barStyle', v)));
             exp.add_row(comboRow('Text next to the bar', PANEL_TEXT, item.panelText, v => set('panelText', v)));
             exp.add_row(comboRow('Bar color', COLOR_MODES, item.colorMode, v => set('colorMode', v)));
+            exp.add_row(entityRow('Extra entities in popup', item.details.join(', '), entities, {multi: true}, v => set('details', splitList(v))));
+            exp.add_row(entityRow('Camera in popup (optional)', item.camera, entities,
+                {domains: ['camera'], subtitle: 'Snapshot refreshed every 1.5 s while the popup is open'}, v => set('camera', v.trim())));
+            exp.add_row(iconRow('Icon', item.icon, v => set('icon', v.trim())));
+        } else if (item.type === 'climate') {
+            exp.add_row(entityRow('Climate entity', item.entity, entities, {domains: ['climate']}, v => set('entity', v.trim())));
+            exp.add_row(comboRow('Text next to the icon', CLIMATE_TEXT, item.panelText, v => set('panelText', v)));
             exp.add_row(entityRow('Extra entities in popup', item.details.join(', '), entities, {multi: true}, v => set('details', splitList(v))));
             exp.add_row(iconRow('Icon', item.icon, v => set('icon', v.trim())));
         } else {

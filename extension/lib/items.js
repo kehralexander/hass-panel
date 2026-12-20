@@ -3,10 +3,11 @@
 export const ITEM_TYPES = {
     bar: 'Progress bar',
     toggle: 'Toggle (lights / switches)',
+    climate: 'Climate (thermostat)',
 };
 
 export const CLICK_ACTIONS = {
-    default: 'Default (bar: open device, toggle: toggle)',
+    default: 'Default (bar: open device, toggle: toggle, climate: pin popup)',
     toggle: 'Toggle entities',
     device: 'Open device page in Home Assistant',
     history: 'Open history in Home Assistant',
@@ -22,6 +23,19 @@ export const PANEL_TEXT = {
     none: 'Bar only',
 };
 
+export const CLIMATE_TEXT = {
+    current: 'Current temperature',
+    target: 'Target temperature',
+    both: 'Current → target',
+    none: 'Icon only',
+};
+
+export const BAR_STYLES = {
+    horizontal: 'Horizontal bar',
+    vertical: 'Vertical bar (battery-like)',
+    circle: 'Circle',
+};
+
 export const COLOR_MODES = {
     accent: 'Accent color',
     level: 'Level (red → yellow → green, e.g. batteries)',
@@ -33,6 +47,7 @@ export const BUNDLED_ICONS = [
     'mdi-lightbulb', 'mdi-lightbulb-outline', 'mdi-lightbulb-group', 'mdi-lightbulb-group-outline',
     'mdi-fan', 'mdi-power-socket-de', 'mdi-toggle-switch', 'mdi-thermometer',
     'mdi-water-boiler', 'mdi-robot-vacuum', 'mdi-gauge', 'mdi-home-assistant',
+    'mdi-thermostat', 'mdi-radiator', 'mdi-floor-plan',
 ];
 
 const DEFAULTS = {
@@ -42,6 +57,7 @@ const DEFAULTS = {
         clickAction: 'default',
         clickUrl: '',
         showLabel: false,
+        room: '',
     },
     bar: {
         icon: 'mdi-gauge',
@@ -54,12 +70,26 @@ const DEFAULTS = {
         colorMode: 'accent',
         panelText: 'percent',
         details: [],
+        camera: '',
+        barStyle: 'horizontal',
     },
     toggle: {
         icon: 'mdi-lightbulb',
         iconOff: 'mdi-lightbulb-outline',
         entities: [],
     },
+    climate: {
+        icon: 'mdi-thermostat',
+        entity: '',
+        panelText: 'current',
+        details: [],
+    },
+};
+
+/** Allowed values of enum fields, per type where they differ. */
+const ENUMS = {
+    bar: {panelText: PANEL_TEXT, colorMode: COLOR_MODES, barStyle: BAR_STYLES},
+    climate: {panelText: CLIMATE_TEXT},
 };
 
 export function newId() {
@@ -78,7 +108,13 @@ export function normalizeItem(raw) {
         if (key in DEFAULTS[type] && !Array.isArray(item[key]))
             item[key] = typeof item[key] === 'string' ? splitList(item[key]) : [];
     }
-    item.max = Number(item.max) > 0 ? Number(item.max) : 100;
+    if ('max' in DEFAULTS[type])
+        item.max = Number(item.max) > 0 ? Number(item.max) : 100;
+    for (const [key, choices] of Object.entries(ENUMS[type] ?? {})) {
+        if (!(item[key] in choices))
+            item[key] = DEFAULTS[type][key];
+    }
+    item.room = String(item.room ?? '').trim();
     return item;
 }
 
@@ -91,11 +127,33 @@ export function parseItems(json) {
     }
 }
 
-/** All entity ids an item depends on. */
+/** All entity ids an item depends on (its state subscription). The camera is fetched separately. */
 export function itemEntities(item) {
     if (item.type === 'toggle')
         return [...item.entities];
+    if (item.type === 'climate')
+        return [item.entity, ...item.details].filter(Boolean);
     return [item.entity, item.remainingEntity, item.statusEntity, ...item.details].filter(Boolean);
+}
+
+/** Distinct rooms in order of first use. */
+export function itemRooms(items) {
+    return [...new Set(items.map(i => i.room).filter(Boolean))];
+}
+
+/** Items without a room are always shown; '' as current room means "all rooms". */
+export function inRoom(item, currentRoom) {
+    return !item.room || !currentRoom || item.room === currentRoom;
+}
+
+/** The room after `current` (wrapping; from "all" or an unknown room → the first). */
+export function nextRoom(rooms, current, dir = 1) {
+    if (!rooms.length)
+        return '';
+    const i = rooms.indexOf(current);
+    if (i < 0)
+        return dir > 0 ? rooms[0] : rooms[rooms.length - 1];
+    return rooms[(i + dir + rooms.length) % rooms.length];
 }
 
 export function splitList(s) {
@@ -184,4 +242,22 @@ export function formatState(st) {
     else
         value = String(value).replace(/_/g, ' ');
     return unit ? `${value} ${unit}` : value;
+}
+
+// ---------- climate ----------
+
+export function formatTemp(n, unit = '°') {
+    if (n == null || !Number.isFinite(Number(n)))
+        return '';
+    return `${Number(n).toFixed(1).replace(/\.0$/, '')}${unit}`;
+}
+
+/** Target temperature moved by `steps` × target_temp_step, snapped to the step and clamped to min/max. */
+export function stepTemp(attrs, steps) {
+    const step = Number(attrs?.target_temp_step) || 0.5;
+    const min = Number.isFinite(attrs?.min_temp) ? attrs.min_temp : 5;
+    const max = Number.isFinite(attrs?.max_temp) ? attrs.max_temp : 35;
+    const cur = Number.isFinite(attrs?.temperature) ? attrs.temperature : (min + max) / 2;
+    const v = Math.round((cur + steps * step) / step) * step;
+    return Math.min(max, Math.max(min, Math.round(v * 100) / 100));
 }

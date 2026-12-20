@@ -32,6 +32,7 @@ export class HAClient {
         this._subId = null;
         this._conn = null;
         this._session = null;
+        this._httpSession = null; // REST (camera snapshots)
         this._cancellable = null;
         this._reconnectId = 0;
         this._backoff = 2;
@@ -94,7 +95,40 @@ export class HAClient {
         return this._send(msg);
     }
 
+    /**
+     * GET a REST API path (e.g. `/api/camera_proxy/camera.x`) with the token → Promise<GLib.Bytes>.
+     * Rejects on HTTP errors; reject with Gio.IOErrorEnum.CANCELLED when `cancellable` fires.
+     */
+    fetchBytes(path, query = {}, cancellable = null) {
+        if (!this._url || !this._token)
+            return Promise.reject(new Error('Not configured'));
+        const qs = Object.entries(query).filter(([, v]) => v != null)
+            .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
+        const msg = Soup.Message.new('GET', `${this._url}${path}${qs ? `?${qs}` : ''}`);
+        if (!msg)
+            return Promise.reject(new Error('Invalid URL'));
+        msg.request_headers.append('Authorization', `Bearer ${this._token}`);
+        if (this._insecure)
+            msg.connect('accept-certificate', () => true);
+        this._httpSession ??= new Soup.Session({timeout: 15, max_conns_per_host: 4});
+        return new Promise((resolve, reject) => {
+            this._httpSession.send_and_read_async(msg, GLib.PRIORITY_DEFAULT, cancellable, (s, res) => {
+                try {
+                    const bytes = s.send_and_read_finish(res);
+                    const code = msg.get_status();
+                    if (code !== Soup.Status.OK)
+                        throw new Error(`HTTP ${code}${msg.get_reason_phrase() ? ` ${msg.get_reason_phrase()}` : ''}`);
+                    resolve(bytes);
+                } catch (e) {
+                    reject(e);
+                }
+            });
+        });
+    }
+
     destroy() {
+        this._httpSession?.abort();
+        this._httpSession = null;
         if (this._netId)
             this._netMonitor.disconnect(this._netId);
         this._netId = 0;

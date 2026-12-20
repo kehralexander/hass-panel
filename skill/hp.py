@@ -3,11 +3,12 @@
 
   hp ls                          one line per item
   hp show ID                     non-default fields of one item (JSON)
-  hp add bar|toggle ID k=v ...   append (or insert with pos=N)
+  hp add bar|toggle|climate ID k=v ...   append (or insert with pos=N)
   hp set ID k=v ...              update; lists: k=a,b  k+=a  k-=a ; clear: k=
   hp rm ID ...                   remove
   hp mv ID POS                   move to 0-based position
-  hp conf [k=v ...]              panel-box/panel-index/bar-width/hover-delay/ha-url/allow-insecure-tls
+  hp room [NAME|all]             list rooms / select the shown room
+  hp conf [k=v ...]              panel-box/panel-index/bar-width/hover-delay/ha-url/allow-insecure-tls/current-room
   hp dump | hp load FILE|-       raw JSON backup/restore
 """
 import json, os, subprocess, sys
@@ -16,21 +17,26 @@ EXT = os.path.expanduser('~/.local/share/gnome-shell/extensions/hass-panel@alexa
 SCHEMA = 'org.gnome.shell.extensions.hass-panel'
 GS = ['gsettings', '--schemadir', f'{EXT}/schemas']
 
-COMMON = dict(label='', icon='', clickAction='default', clickUrl='', showLabel=False)
+COMMON = dict(label='', icon='', clickAction='default', clickUrl='', showLabel=False, room='')
 DEFAULTS = {
     'bar': dict(COMMON, icon='mdi-gauge', entity='', remainingEntity='', statusEntity='', hideStates='',
-                hideZero=False, max=100, colorMode='accent', panelText='percent', details=[]),
+                hideZero=False, max=100, colorMode='accent', panelText='percent', details=[], camera='',
+                barStyle='horizontal'),
     'toggle': dict(COMMON, icon='mdi-lightbulb', iconOff='mdi-lightbulb-outline', entities=[]),
+    'climate': dict(COMMON, icon='mdi-thermostat', entity='', panelText='current', details=[]),
 }
 ENUMS = {
     'clickAction': {'default', 'toggle', 'device', 'history', 'url', 'popup', 'none'},
     'colorMode': {'accent', 'level'},
     'panelText': {'percent', 'remaining', 'both', 'none'},
+    'barStyle': {'horizontal', 'vertical', 'circle'},
 }
+TYPE_ENUMS = {('climate', 'panelText'): {'current', 'target', 'both', 'none'}}
 ALIASES = {'rem': 'remainingEntity', 'status': 'statusEntity', 'hide': 'hideStates', 'text': 'panelText',
-           'color': 'colorMode', 'click': 'clickAction', 'url': 'clickUrl', 'e': 'entity', 'es': 'entities'}
+           'color': 'colorMode', 'click': 'clickAction', 'url': 'clickUrl', 'e': 'entity', 'es': 'entities',
+           'cam': 'camera', 'style': 'barStyle'}
 CONF = {'panel-box': 's', 'panel-index': 'i', 'bar-width': 'i', 'hover-delay': 'i', 'ha-url': 's',
-        'allow-insecure-tls': 'b'}
+        'allow-insecure-tls': 'b', 'current-room': 's'}
 
 
 def die(msg):
@@ -90,8 +96,9 @@ def coerce(item, key, op, val):
             return key, float(val) if '.' in val else int(val)
         except ValueError:
             die(f'{key} wants a number')
-    if key in ENUMS and val not in ENUMS[key]:
-        die(f'{key} must be one of {sorted(ENUMS[key])}')
+    allowed = TYPE_ENUMS.get((t, key), ENUMS.get(key))
+    if allowed and val not in allowed:
+        die(f'{key} must be one of {sorted(allowed)}')
     return key, val
 
 
@@ -112,6 +119,10 @@ def line(i, it):
     lab = it.get('label') or '-'
     if t == 'toggle':
         body = ','.join(it.get('entities', []))
+    elif t == 'climate':
+        body = it.get('entity', '')
+        if it.get('details'):
+            body += f" +{len(it['details'])}details"
     else:
         body = it.get('entity', '')
         if it.get('remainingEntity'):
@@ -122,10 +133,13 @@ def line(i, it):
             body += f" hide=[{it['hideStates']}]"
         if it.get('details'):
             body += f" +{len(it['details'])}details"
+        if it.get('camera'):
+            body += f" cam={it['camera']}"
     flags = [f'{k}={v}' for k, v in it.items()
-             if k in ('hideZero', 'showLabel', 'colorMode', 'panelText', 'clickAction', 'max')
-             and v != DEFAULTS[t].get(k)]
-    return f"{i} {it.get('id')} {t} \"{lab}\" {it.get('icon', '')} | {body}" + (f" | {' '.join(flags)}" if flags else '')
+             if k in ('hideZero', 'showLabel', 'colorMode', 'panelText', 'clickAction', 'max', 'barStyle')
+             and k in DEFAULTS[t] and v != DEFAULTS[t][k]]
+    room = f" @{it['room']}" if it.get('room') else ''
+    return f"{i} {it.get('id')} {t}{room} \"{lab}\" {it.get('icon', '')} | {body}" + (f" | {' '.join(flags)}" if flags else '')
 
 
 def main(argv):
@@ -150,6 +164,20 @@ def main(argv):
 
     items = load()
 
+    if cmd == 'room':
+        rooms = list(dict.fromkeys(it['room'] for it in items if it.get('room')))
+        if args:
+            name = '' if args[0] == 'all' else args[0]
+            if name and name not in rooms:
+                die(f'no room {name!r}; rooms: {", ".join(rooms) or "(none: set room= on items)"}')
+            gs_set('current-room', json.dumps(name))
+        import ast
+        cur = ast.literal_eval(gs_get('current-room'))
+        for r in rooms:
+            print(('* ' if r == cur else '  ') + r + f" ({sum(1 for it in items if it.get('room') == r)} items)")
+        print(('* ' if cur not in rooms else '  ') + 'all')
+        return
+
     if cmd == 'ls':
         print('\n'.join(line(i, it) for i, it in enumerate(items)) or '(no items)')
     elif cmd == 'show':
@@ -159,7 +187,7 @@ def main(argv):
                          ensure_ascii=False))
     elif cmd == 'add':
         if len(args) < 2 or args[0] not in DEFAULTS:
-            die('usage: hp add bar|toggle ID k=v ...')
+            die('usage: hp add bar|toggle|climate ID k=v ...')
         t, iid, kv = args[0], args[1], args[2:]
         if any(x.get('id') == iid for x in items):
             die(f'id {iid!r} exists')

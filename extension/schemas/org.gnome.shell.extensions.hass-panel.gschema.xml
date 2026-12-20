@@ -17,6 +17,10 @@
       <default>'[]'</default>
       <summary>Panel items as a JSON array (edited through the preferences window)</summary>
     </key>
+    <key name="current-room" type="s">
+      <default>''</default>
+      <summary>Selected room: items with another room are hidden ('' = all rooms)</summary>
+    </key>
     <key name="panel-box" type="s">
       <choices>
         <choice value="left"/>

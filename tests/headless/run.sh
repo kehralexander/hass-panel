@@ -57,7 +57,9 @@ grep -E "JS ERROR|JS WARNING" "$OUT/shell.log" | grep -v "driver@" || true
 
 fail=0
 grep -q '^RESULT OK$' "$OUT/driver.log" 2>/dev/null || { echo "FAIL: driver did not report RESULT OK"; fail=1; }
-for expect in '"service":"turn_off".*sideboard_wand' '"service":"turn_on".*schreibtisch' '"brightness_pct":30'; do
+for expect in '"service":"turn_off".*sideboard_wand' '"service":"turn_on".*schreibtisch' '"brightness_pct":30' \
+              '"service":"set_temperature".*"temperature":19.5' '"service":"set_hvac_mode".*"hvac_mode":"off"' \
+              'HTTP GET /api/camera_proxy/camera.kobra_x \{"width":"[0-9]+","height":"[0-9]+"\}'; do
     grep -Eq "$expect" "$OUT/mock.log" && echo "PASS mock saw $expect" || { echo "FAIL mock did not see $expect"; fail=1; }
 done
 if grep -E "JS ERROR" "$OUT/shell.log" | grep -q "hass-panel@"; then
