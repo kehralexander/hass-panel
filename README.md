@@ -60,6 +60,8 @@ Code changes need a re-login on Wayland; item and settings changes apply live.
 
 `.gitlab-ci.yml`: lint + unit tests → headless integration test (screenshots as artifacts) → zip package. Pushing a tag `vX.Y.Z` uploads the zip to the generic package registry and creates a GitLab release.
 
+GitHub is a one-way push mirror of the GitLab repo. `.github/workflows/ci.yml` runs the same jobs there and attaches the zip to a GitHub release on tags. Keep both files in step, and push only to GitLab.
+
 ## Credits
 
 Icons in `extension/icons/` are from [Material Design Icons](https://pictogrammers.com/library/mdi/) (Apache License 2.0).

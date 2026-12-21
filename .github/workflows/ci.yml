@@ -1,0 +1,112 @@
+# GitHub counterpart of .gitlab-ci.yml, for the GitHub mirror. Keep the two in step;
+# the actual work lives in npm scripts, scripts/ and tests/ so both run the same thing.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+env:
+  UUID: hass-panel@alexanderkehr.local
+
+jobs:
+  lint-and-unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm test
+
+  skill-cli:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - run: python3 -m unittest discover -s tests/unit -p 'test_*.py' -v
+
+  schema-and-metadata:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: alpine:3
+    steps:
+      - uses: actions/checkout@v7
+      - run: apk add --no-cache glib jq >/dev/null
+      - run: glib-compile-schemas --strict --dry-run extension/schemas
+      - run: jq -e '.uuid == env.UUID and (."shell-version" | length > 0)' extension/metadata.json
+      - run: jq -e 'type == "array"' tests/headless/items.json >/dev/null
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    container: registry.fedoraproject.org/fedora:45
+    env:
+      HASS_TEST_TIMEOUT: '240'
+      HASS_TEST_STARTUP_MS: '8000'
+    steps:
+      - uses: actions/checkout@v7
+      - run: tests/headless/ci.sh "$PWD/tests/headless/out"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: headless-test
+          path: tests/headless/out/
+          retention-days: 14
+
+  package:
+    needs: [lint-and-unit, skill-cli, schema-and-metadata, integration]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: python:3.13-alpine
+    steps:
+      - uses: actions/checkout@v7
+      - run: apk add --no-cache glib jq >/dev/null
+      - name: Build the extension zip
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then export VERSION="${GITHUB_REF_NAME#v}"; fi
+          scripts/pack.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: extension
+          path: dist/
+          if-no-files-found: error
+          retention-days: 90
+
+  release:
+    needs: [package]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: extension
+          path: dist
+      - name: Create the GitHub release
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "not a release tag, skipping"; exit 0; }
+          gh release create "$GITHUB_REF_NAME" "dist/$UUID.shell-extension.zip" --verify-tag \
+            --title "hass-panel $GITHUB_REF_NAME" \
+            --notes "GNOME Shell 51 extension. Install: \`gnome-extensions install --force $UUID.shell-extension.zip\`, then log out and back in."
