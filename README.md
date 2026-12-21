@@ -2,6 +2,16 @@
 
 A GNOME Shell 51 extension that puts Home Assistant entities in the top bar: progress bars (3D printers, washing machine, dishwasher, battery…; horizontal, vertical or as a ring), light/switch toggles and thermostats.
 
+![Top bar with a 3D printer, washing machine, battery, lights and thermostat](docs/images/panel.png)
+
+<p>
+  <img src="docs/images/popup-printer.png" width="300" valign="top" alt="3D printer popup with progress, camera snapshot and print details">
+  <img src="docs/images/popup-lights.png" width="230" valign="top" alt="Lights popup with switches, brightness and colour temperature sliders">
+  <img src="docs/images/popup-climate.png" width="230" valign="top" alt="Thermostat popup with target temperature, modes and presets">
+</p>
+
+<sub>Screenshots from the headless integration test, with mock data.</sub>
+
 | Interaction | Effect |
 |---|---|
 | Left-click | Primary action (bars: open the HA device page; toggles: toggle the group; thermostats: pin the popup). Configurable per item. |
