@@ -12,4 +12,7 @@ if [[ ! -S /run/dbus/system_bus_socket ]]; then
     mkdir -p /run/dbus
     dbus-daemon --system --fork
 fi
+# Image decoding goes through glycin, whose bubblewrap sandbox can't start in an
+# unprivileged container. The test only loads its own images, so run it without.
+export GLYCIN_DISABLE_SANDBOX=i-know-the-risks
 exec "$(dirname "${BASH_SOURCE[0]}")/run.sh" "$@"
