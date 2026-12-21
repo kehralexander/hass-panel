@@ -1,6 +1,7 @@
 {
   "name": "hass-panel",
   "private": true,
+  "license": "GPL-3.0-or-later",
   "type": "module",
   "description": "Home Assistant progress bars and toggles for the GNOME Shell top bar",
   "scripts": {

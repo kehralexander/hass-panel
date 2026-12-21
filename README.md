@@ -62,6 +62,10 @@ Code changes need a re-login on Wayland; item and settings changes apply live.
 
 GitHub is a one-way push mirror of the GitLab repo. `.github/workflows/ci.yml` runs the same jobs there and attaches the zip to a GitHub release on tags. Keep both files in step, and push only to GitLab.
 
+## License
+
+Copyright (C) 2026 Alexander Kehr. Licensed under the GNU General Public License, version 3 or (at your option) any later version (`GPL-3.0-or-later`); see [LICENSE](LICENSE). The icons listed under Credits keep their own license.
+
 ## Credits
 
 Icons in `extension/icons/` are from [Material Design Icons](https://pictogrammers.com/library/mdi/) (Apache License 2.0).

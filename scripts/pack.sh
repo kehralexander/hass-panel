@@ -7,6 +7,7 @@ STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT
 
 cp -r "$ROOT/extension/." "$STAGE/"
+cp "$ROOT/LICENSE" "$STAGE/"
 rm -f "$STAGE/schemas/gschemas.compiled"
 glib-compile-schemas --strict "$STAGE/schemas"
 if [ -n "${VERSION:-}" ]; then
