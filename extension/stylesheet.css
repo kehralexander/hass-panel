@@ -144,6 +144,27 @@
   color: -st-accent-fg-color;
 }
 
+/* ---------- state highlight: the whole item, popup excluded ---------- */
+#panel .panel-button.hass-highlight-yellow {
+  background-color: #f6d32d;
+  color: #1e1e1e;
+}
+
+#panel .panel-button.hass-highlight-yellow .hass-icon { color: #1e1e1e; }
+#panel .panel-button.hass-highlight-yellow .hass-bar-track { background-color: rgba(0, 0, 0, 0.25); }
+#panel .panel-button.hass-highlight-yellow .hass-bar-fill { background-color: #1e1e1e; }
+#panel .panel-button.hass-highlight-yellow .hass-ring { color: #1e1e1e; -hass-track-color: rgba(0, 0, 0, 0.25); }
+
+#panel .panel-button.hass-highlight-red {
+  background-color: #c01c28;
+  color: #ffffff;
+}
+
+#panel .panel-button.hass-highlight-red .hass-icon { color: #ffffff; }
+#panel .panel-button.hass-highlight-red .hass-bar-track { background-color: rgba(255, 255, 255, 0.35); }
+#panel .panel-button.hass-highlight-red .hass-bar-fill { background-color: #ffffff; }
+#panel .panel-button.hass-highlight-red .hass-ring { color: #ffffff; -hass-track-color: rgba(255, 255, 255, 0.35); }
+
 /* ---------- room switcher ---------- */
 .hass-room-indicator .hass-label {
   font-weight: bold;

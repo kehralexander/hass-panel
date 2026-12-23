@@ -102,6 +102,19 @@ test('rooms', () => {
     assert.equal(I.nextRoom([], 'a'), '');
 });
 
+test('highlightColor', () => {
+    const states = {'sensor.p': st('40'), 'sensor.s': st('Paused'), 'light.a': st('off'), 'light.b': st('on')};
+    const color = raw => I.highlightColor(I.normalizeItem(raw), id => states[id] ?? null);
+    const bar = {type: 'bar', entity: 'sensor.p', statusEntity: 'sensor.s'};
+    assert.equal(color(bar), null);
+    assert.equal(color({...bar, yellowStates: 'pause, paused'}), 'yellow');
+    assert.equal(color({...bar, yellowStates: 'paused', redStates: 'paused'}), 'red');
+    assert.equal(color({...bar, yellowStates: '40'}), null); // the status entity decides
+    assert.equal(color({type: 'bar', entity: 'sensor.p', redStates: '40'}), 'red');
+    assert.equal(color({type: 'toggle', entities: ['light.a', 'light.b'], yellowStates: 'on'}), 'yellow');
+    assert.equal(color({type: 'climate', entity: 'climate.missing', redStates: 'off'}), null);
+});
+
 test('temperatures', () => {
     assert.equal(I.formatTemp(18.3), '18.3°');
     assert.equal(I.formatTemp(18), '18°');

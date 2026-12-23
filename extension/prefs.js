@@ -412,6 +412,11 @@ export default class HassPanelPreferences extends ExtensionPreferences {
             exp.add_row(iconRow('Icon (all off)', item.iconOff, v => set('iconOff', v.trim())));
         }
 
+        for (const [key, color] of [['yellowStates', 'Yellow'], ['redStates', 'Red']]) {
+            const row = entryRow(`${color} while state is (comma separated)`, item[key], v => set(key, v));
+            row.tooltip_text = 'Colors the whole item. E.g. "paused". Bars check the status entity if set, else the value entity.';
+            exp.add_row(row);
+        }
         exp.add_row(switchRow('Show label in panel', null, item.showLabel, v => set('showLabel', v)));
         const urlRow = entryRow('Custom URL', item.clickUrl, v => set('clickUrl', v.trim()));
         urlRow.visible = item.clickAction === 'url';

@@ -16,7 +16,7 @@ import {HAClient, Status} from './lib/haClient.js';
 import {
     parseItems, itemEntities, isUnavailable, numeric, friendlyName, shortName,
     remainingMinutes, formatDuration, formatClock, formatState, splitList,
-    itemRooms, inRoom, nextRoom, formatTemp, stepTemp,
+    itemRooms, inRoom, nextRoom, formatTemp, stepTemp, highlightColor,
 } from './lib/items.js';
 
 const CLOSE_DELAY_MS = 350;
@@ -496,6 +496,19 @@ class HassIndicator extends PanelMenu.Button {
             this._popup.close({animate: false});
     }
 
+    /** Colors the whole item while an entity is in one of its yellow/red states. */
+    syncHighlight() {
+        const color = highlightColor(this.item, id => this._ext.client.getState(id));
+        if (color === (this.highlight ?? null))
+            return;
+        if (this.highlight)
+            this.remove_style_class_name(`hass-highlight-${this.highlight}`);
+        if (color)
+            this.add_style_class_name(`hass-highlight-${color}`);
+        this.highlight = color;
+        this._ext._syncGroup(); // the alternating tint yields to the highlight
+    }
+
     /** Popup rows for the item's extra `details` entities. */
     addDetailRows() {
         this._detailRows = (this.item.details ?? []).map(id => [id, this.addRow(new InfoRow(id))]);
@@ -591,6 +604,7 @@ class HassBarIndicator extends HassIndicator {
     }
 
     sync() {
+        this.syncHighlight();
         const {item} = this;
         const ha = this._ext.client;
         const main = ha.getState(item.entity);
@@ -757,6 +771,7 @@ class HassToggleIndicator extends HassIndicator {
     }
 
     sync() {
+        this.syncHighlight();
         const ha = this._ext.client;
         const {item} = this;
         const states = item.entities.map(id => ha.getState(id));
@@ -971,6 +986,7 @@ class HassClimateIndicator extends HassIndicator {
     }
 
     sync() {
+        this.syncHighlight();
         const {item} = this;
         const st = this._state;
         this.setShown(!isUnavailable(st));
@@ -1280,10 +1296,11 @@ export default class HassPanelExtension extends Extension {
             const button = container.get_child();
             if (!button)
                 return;
-            let style = `-natural-hpadding: ${pad}px; -minimum-hpadding: ${Math.min(pad, 6)}px;`;
+            const hpad = button.highlight ? Math.max(pad, 8) : pad; // keep text off the colored edge
+            let style = `-natural-hpadding: ${hpad}px; -minimum-hpadding: ${Math.min(hpad, 6)}px;`;
             if (pill) // the pill already insets from the panel edge: let hover fill it
                 style += `border-width: 0; border-radius: ${radius}px;`;
-            if (tint && i % 2 === 1)
+            if (tint && i % 2 === 1 && !button.highlight)
                 style += `background-color: rgba(${tint}, ${alpha});`;
             button.style = style;
         });

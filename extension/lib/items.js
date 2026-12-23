@@ -58,6 +58,8 @@ const DEFAULTS = {
         clickUrl: '',
         showLabel: false,
         room: '',
+        yellowStates: '',
+        redStates: '',
     },
     bar: {
         icon: 'mdi-gauge',
@@ -242,6 +244,23 @@ export function formatState(st) {
     else
         value = String(value).replace(/_/g, ' ');
     return unit ? `${value} ${unit}` : value;
+}
+
+/**
+ * 'red', 'yellow' or null: the color the whole item takes in the panel. A bar is judged by its
+ * status entity (else its value entity), the other types by their entities; red wins.
+ */
+export function highlightColor(item, getState) {
+    const ids = item.type === 'toggle' ? item.entities
+        : [item.type === 'bar' && item.statusEntity || item.entity];
+    const states = ids.map(id => getState(id)).filter(Boolean).map(st => String(st.state).toLowerCase());
+    const matches = list => {
+        const wanted = String(list ?? '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+        return states.some(s => wanted.includes(s));
+    };
+    if (matches(item.redStates))
+        return 'red';
+    return matches(item.yellowStates) ? 'yellow' : null;
 }
 
 // ---------- climate ----------

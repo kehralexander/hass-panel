@@ -17,7 +17,8 @@ EXT = os.path.expanduser('~/.local/share/gnome-shell/extensions/hass-panel@alexa
 SCHEMA = 'org.gnome.shell.extensions.hass-panel'
 GS = ['gsettings', '--schemadir', f'{EXT}/schemas']
 
-COMMON = dict(label='', icon='', clickAction='default', clickUrl='', showLabel=False, room='')
+COMMON = dict(label='', icon='', clickAction='default', clickUrl='', showLabel=False, room='',
+              yellowStates='', redStates='')
 DEFAULTS = {
     'bar': dict(COMMON, icon='mdi-gauge', entity='', remainingEntity='', statusEntity='', hideStates='',
                 hideZero=False, max=100, colorMode='accent', panelText='percent', details=[], camera='',
@@ -34,7 +35,7 @@ ENUMS = {
 TYPE_ENUMS = {('climate', 'panelText'): {'current', 'target', 'both', 'none'}}
 ALIASES = {'rem': 'remainingEntity', 'status': 'statusEntity', 'hide': 'hideStates', 'text': 'panelText',
            'color': 'colorMode', 'click': 'clickAction', 'url': 'clickUrl', 'e': 'entity', 'es': 'entities',
-           'cam': 'camera', 'style': 'barStyle'}
+           'cam': 'camera', 'style': 'barStyle', 'yellow': 'yellowStates', 'red': 'redStates'}
 CONF = {'panel-box': 's', 'panel-index': 'i', 'bar-width': 'i', 'hover-delay': 'i', 'ha-url': 's',
         'allow-insecure-tls': 'b', 'current-room': 's', 'room-switcher-position': 's', 'room-show-name': 'b',
         'item-padding': 'i', 'alternate-shade': 's', 'alternate-strength': 'i', 'group-pill': 'b', 'pill-color': 's',
@@ -140,6 +141,9 @@ def line(i, it):
     flags = [f'{k}={v}' for k, v in it.items()
              if k in ('hideZero', 'showLabel', 'colorMode', 'panelText', 'clickAction', 'max', 'barStyle')
              and k in DEFAULTS[t] and v != DEFAULTS[t][k]]
+    for color in ('yellow', 'red'):
+        if it.get(f'{color}States'):
+            body += f" {color}=[{it[f'{color}States']}]"
     room = f" @{it['room']}" if it.get('room') else ''
     return f"{i} {it.get('id')} {t}{room} \"{lab}\" {it.get('icon', '')} | {body}" + (f" | {' '.join(flags)}" if flags else '')
 

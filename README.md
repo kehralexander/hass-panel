@@ -23,6 +23,8 @@ All items sit next to each other in one group. Under Appearance in the prefs you
 
 Items can be assigned to a room. Once any item has a room, a room switcher appears in the panel (click or scroll to cycle, hover to pick, or choose "All rooms"). It sits before or after the items, and can show just its icon. Items in other rooms are hidden; items without a room are always shown.
 
+Any item can turn yellow or red as a whole while its entity is in a given state (e.g. a 3D printer that is `paused`). Bars check the status entity if set, otherwise the value entity.
+
 Items whose entity is `unavailable`/`unknown` hide themselves. Bars can also hide on given status states (`idle`, `not_running`…) or at 0 %. Updates arrive live over the Home Assistant WebSocket API (`subscribe_entities`), and the client reconnects with backoff.
 
 ## Layout

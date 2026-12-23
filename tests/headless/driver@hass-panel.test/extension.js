@@ -258,5 +258,21 @@ export default class Driver extends Extension {
         await sleep(500);
         check('pill off clears group style', !group().style);
         await shot('11-darker-no-pill', 0, 0, 1600, 40);
+
+        // state highlight: the whole item turns yellow / red, over the alternating tint
+        const items = JSON.parse(settings.get_string('items'));
+        items.find(i => i.id === 'kobrax').yellowStates = 'printing';
+        items.find(i => i.id === 'battery').redStates = '40.0';
+        settings.set_string('current-room', '');
+        settings.set_string('items', JSON.stringify(items));
+        await sleep(1500);
+        const button = id => hassIndicators().find(i => i.item.id === id);
+        const background = id => {
+            const c = button(id).get_theme_node().get_background_color();
+            return `${c.red},${c.green},${c.blue},${c.alpha}`;
+        };
+        check('paused-style state turns item yellow', background('kobrax') === '246,211,45,255', background('kobrax'));
+        check('red state turns item red', background('battery') === '192,28,40,255', background('battery'));
+        await shot('12-highlight', 0, 0, 1600, 40);
     }
 }
